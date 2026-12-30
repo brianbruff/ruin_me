@@ -24,17 +24,8 @@ impl Waterfall {
 
     /// The picture and its size.
     pub fn draw(&self, receiver: &Receiver, settings: &Settings, view: View) -> ((usize, usize), Vec<u8>) {
-        let grid = settings.levels(receiver.noise());
-        let rows = receiver.rows().iter().map(|row| {
-            let levels = if settings.fall_as_grid {
-                grid
-            } else if settings.agc {
-                Levels { floor: row.low - settings.agc_offset, ceiling: settings.fall.ceiling }
-            } else {
-                settings.fall
-            };
-            (&row.db[..], levels)
-        });
+        let noise = receiver.noise();
+        let rows = receiver.rows().iter().map(|row| (&row.db[..], settings.fall_levels(noise, row.low)));
         (SIZE, paint(rows, view, settings.fall_detector, &settings.palette, SIZE))
     }
 }

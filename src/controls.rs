@@ -81,7 +81,7 @@ const MODES: Options = &[("lsb", "LSB"), ("usb", "USB"), ("cw", "CW"), ("am", "A
 const LAYOUTS: Options = &[("panafall", "Panafall"), ("panadapter", "Panadapter"), ("waterfall", "Waterfall")];
 
 /// The Setup panel's sections.
-pub const SETUP: [(&str, &[Control]); 6] = [
+pub const SETUP: [(&str, &[Control]); 7] = [
     (
         "Panadapter",
         &[
@@ -146,6 +146,7 @@ pub const SETUP: [(&str, &[Control]); 6] = [
         ],
     ),
     ("FFT", &[choice("fft", "Size", SIZES, "4096"), choice("window", "Window", WINDOWS, "blackman-harris-4")]),
+    ("Apple Watch", &[check("share", "Share with Apple Watch", false)]),
 ];
 
 /// Those on the faceplate.
@@ -285,6 +286,9 @@ pub struct Settings {
     pub palette: Palette,
     pub filter_on_fall: bool,
     pub marker_on_fall: bool,
+
+    /// Serve the waterfall to a watch on the local network.
+    pub share: bool,
 }
 
 impl Settings {
@@ -336,6 +340,18 @@ impl Settings {
             palette: Palette::named(choice("palette")),
             filter_on_fall: on("wf-filter"),
             marker_on_fall: on("wf-marker"),
+            share: on("share"),
+        }
+    }
+
+    /// The levels a waterfall row is colored between, where `low` is what the AGC had as it came.
+    pub fn fall_levels(&self, noise: Option<f32>, low: f32) -> Levels {
+        if self.fall_as_grid {
+            self.levels(noise)
+        } else if self.agc {
+            Levels { floor: low - self.agc_offset, ceiling: self.fall.ceiling }
+        } else {
+            self.fall
         }
     }
 

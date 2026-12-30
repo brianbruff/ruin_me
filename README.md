@@ -25,10 +25,50 @@ Settings, and where you were tuned, are kept for the next run in `sdr-waterfall/
 `~/Library/Application Support` on a Mac, `%APPDATA%` on Windows and `~/.config` on Linux. **Reset to defaults** is at
 the bottom of Setup.
 
+## Apple Watch
+
+![The watch app: a waterfall with the frequency and signal level over it](docs/watch.png)
+
+A proof of concept: the waterfall around the tuned frequency on your wrist, with the Digital Crown to tune. The Mac app
+serves it over your home network.
+
+**On the Mac**, open Setup and turn on **Share with Apple Watch**. It's off until you do, and nothing listens on the
+network while it's off. Setup then shows the Mac's address and an 8-digit code. If macOS asks whether the app may accept
+incoming connections, allow it, or the watch can't reach it. Turn the box off to stop sharing.
+
+**On the watch**, type the address and code once. Turn the Crown to tune, 100 Hz a click. Press and hold to change the
+address or code.
+
+It's plain HTTP, so anyone who can read your network's traffic can read the code, and then see the waterfall and tune.
+Don't turn it on where you don't trust the network.
+
+### Building the watch app
+
+You need Xcode with the watchOS platform. In `watch/`, copy `Local.example.xcconfig` to `Local.xcconfig`, which git
+ignores, and put your team ID and a bundle ID of your own in it. Then open `SDRWatch.xcodeproj`, choose your watch (or
+a watch simulator, which needs no team) and run.
+
+The first time, the watch has to be paired with Xcode, which has to be started from Xcode's side:
+
+1. Connect the iPhone to the Mac, trust it, and turn on Developer Mode in its Settings, under Privacy & Security.
+2. In Xcode, choose Open Developer Tool > Device Hub, then **+** > Pair Nearby Device, and leave that window open. The
+   watch only shows Developer Mode while a Mac is offering to pair.
+3. On the watch, turn on Developer Mode in Settings, under Privacy & Security. It restarts.
+4. Go back there on the watch, choose the Mac, and type the code that the Mac shows. If the Mac isn't listed, turn the
+   iPhone off for a minute, so that the watch joins the Wi-Fi itself.
+
+With a free Apple Account (a Personal Team), the app stops opening after **7 days** and has to be installed again from
+Xcode.
+
+```sh
+cd watch && swift test   # decoding and row order, on the Mac
+```
+
 ## How it's put together
 
 There are two crates. The engine turns IQ samples into decibels, and doesn't depend on Rune or draw anything. The app
-calls it directly, in the same process: there's no server, socket or web page between them.
+calls it directly, in the same process: there's no server, socket or web page between them. The one server is the
+optional feed for an Apple Watch, which is part of the app.
 
 ```text
 engine/src/          sdr-engine: samples in, decibels out
@@ -44,7 +84,10 @@ src/                 sdr-waterfall: the desktop app
   app.rs               connects the radio, the engine, the components and the user
   controls.rs          every setting: its name, range and default
   store.rs             the settings file
+  feed.rs              the Apple Watch's feed, while sharing is on
   ui/                  a component for each part of the window
+
+watch/               the Apple Watch app, in Swift
 ```
 
 Each component in `src/ui` is a function that makes its part of the window from the app's state: `meter.rs` has the

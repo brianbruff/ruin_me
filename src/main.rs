@@ -3,6 +3,7 @@
 
 mod app;
 mod controls;
+mod feed;
 mod store;
 mod ui;
 

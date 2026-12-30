@@ -1,0 +1,5 @@
+// Copy to Local.xcconfig and fill in.
+// Your Personal Team's ID: Xcode shows it in Settings, under Accounts.
+DEVELOPMENT_TEAM = XXXXXXXXXX
+// Any ID of your own that no one else has taken.
+BUNDLE_ID = com.example.sdr-waterfall.watch

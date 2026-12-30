@@ -14,6 +14,7 @@ pub fn view(app: &App) -> El {
             .gap(10.0)
             .child(text(title).font(din(19.0)).color(rgb(CREAM)).mb(2.0))
             .children(controls.iter().map(|control| line(app, control)))
+            .children(sharing(app).filter(|_| title == "Apple Watch").into_iter().flatten())
     };
     col()
         .key("panel")
@@ -28,6 +29,17 @@ pub fn view(app: &App) -> El {
         .scroll(ScrollSpec::default())
         .children(SETUP.iter().map(section))
         .child(row().py(16.0).child(button("reset", "Reset to defaults", false, App::reset)))
+}
+
+/// What to type into the watch, or why it can't connect.
+fn sharing(app: &App) -> Option<Vec<El>> {
+    Some(match app.feed.as_ref()? {
+        Ok(feed) => {
+            let code = format!("Code {:04} {:04}", feed.code / 10_000, feed.code % 10_000);
+            feed.addresses.iter().map(|at| faded(at)).chain([legend(&code)]).collect()
+        }
+        Err(problem) => vec![faded("Couldn't start sharing:"), faded(problem)],
+    })
 }
 
 fn line(app: &App, control: &'static Control) -> El {
