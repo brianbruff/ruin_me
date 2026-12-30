@@ -4,6 +4,8 @@ A sample software-defined radio display in Rust, drawn by [Ruin](https://github.
 192 kHz of the 20 m amateur band as a live spectrum and waterfall. The signals (Morse, FT8, teletype, voice and an
 ionosonde's sweep) are made up, so it needs no radio; the FFT that shows them is real.
 
+![The panadapter over a mountain sunset, the waterfall under it, and the Setup panel](docs/screenshot.jpg)
+
 ```sh
 cargo run --release
 ```
@@ -23,25 +25,47 @@ Settings, and where you were tuned, are kept for the next run in `sdr-waterfall/
 `~/Library/Application Support` on a Mac, `%APPDATA%` on Windows and `~/.config` on Linux. **Reset to defaults** is at
 the bottom of Setup.
 
-The lettering is DIN, which Macs have. Elsewhere it falls back to Ruin's own font. To draw the page to pictures while you
-work on it, run `SNAPSHOT=some-folder cargo test snapshot -- --ignored`.
+## How it's put together
+
+There are two crates. The engine turns IQ samples into decibels, and doesn't depend on Ruin or draw anything. The app
+calls it directly, in the same process: there's no server, socket or web page between them.
+
+```text
+engine/src/          sdr-engine: samples in, decibels out
+  radio.rs             makes up the band's IQ samples
+  spectrum.rs          windowed, overlapping FFTs
+  trace.rs             averaging, peak hold and the noise floor
+  receiver.rs          tuning, the filter, the S-meter's level and the waterfall's rows
+  view.rs              the part of the band in view, and its bins as columns
+  blobs.rs             the strongest stations
+
+src/                 sdr-waterfall: the desktop app
+  main.rs              opens the window
+  app.rs               connects the radio, the engine, the components and the user
+  store.rs             the settings file
+  ui/                  a component for each part of the window
+```
+
+Each component in `src/ui` has its markup, style and code side by side. `meter.html`, `meter.css` and `meter.rs`, for
+example, are the `<sdr-meter>` in `page.html`. Colors and controls that they share are in `theme.css`.
+
+**To hear a real radio**, give `Receiver::push` its samples in `App::frame`, in place of `Radio::read`'s, and set
+`SAMPLE_RATE` and `CENTER` in `engine/src/lib.rs` to match it.
+
+## Working on it
+
+```sh
+cargo test                                    # both crates
+cargo clippy --workspace --all-targets
+SNAPSHOT=some-folder cargo test snapshot -- --ignored   # draws the window to pictures
+```
+
+The lettering is DIN, which Macs have. Elsewhere it falls back to Ruin's own font.
 
 To make a Mac app to share, run `macos/package.sh`. It puts the app and a zip of it in `target/mac`. The app is for Apple
 silicon, and isn't notarized, so the zip has instructions for opening it the first time.
 
-| File | What it does |
-| --- | --- |
-| `src/radio.rs` | Makes the IQ samples |
-| `src/spectrum.rs` | Windowed, overlapping FFTs |
-| `src/trace.rs` | Averages spectra, holds and drops the peaks, and finds the noise floor |
-| `src/blobs.rs` | Finds the strongest stations and holds their peak blobs |
-| `src/settings.rs` | Reads the Setup panel, and the modes, filters and S-meter's units |
-| `src/store.rs` | Loads and saves the settings file |
-| `src/view.rs` | Zoom, detectors, palettes, and drawing both displays |
-| `src/carbon.rs` | Weaves the faceplate's carbon fiber |
-| `src/embers.rs` | Moves and draws the embers behind the panadapter |
-| `src/app.rs` | Handles the page's controls and gives it new pictures |
-| `ui/waterfall.html` | The window's layout and style |
+## License
 
-To show a real radio, pass its samples to `Analyzer::push` in `App::receive`, and set `SAMPLE_RATE` and `CENTER` to
-match it.
+Copyright (C) 2026 Brian Keating. This is free software: you can redistribute it and modify it under the
+[GNU General Public License](LICENSE), version 3 or any later version. It comes with no warranty.

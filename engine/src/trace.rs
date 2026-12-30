@@ -21,6 +21,17 @@ pub enum Averaging {
     LogRecursive,
 }
 
+impl Averaging {
+    pub fn named(name: &str) -> Averaging {
+        match name {
+            "none" => Averaging::None,
+            "recursive" => Averaging::Recursive,
+            "window" => Averaging::Window,
+            _ => Averaging::LogRecursive,
+        }
+    }
+}
+
 /// Averages each bin of a spectrum over time.
 #[derive(Default)]
 pub struct Smoother {
@@ -90,11 +101,15 @@ pub struct Peaks {
 }
 
 impl Peaks {
+    /// Peaks that start from `line`.
+    pub fn from(line: &[f32]) -> Peaks {
+        Peaks { db: line.to_vec(), ages: vec![0.0; line.len()] }
+    }
+
     /// Follows `line`, `dt` seconds after the last, holding for `hold` seconds and dropping `drop` decibels a second.
     pub fn push(&mut self, line: &[f32], dt: f32, hold: f32, drop: f32) {
         if self.db.len() != line.len() {
-            self.db = line.to_vec();
-            self.ages = vec![0.0; line.len()];
+            *self = Peaks::from(line);
         }
         for ((peak, age), &line) in self.db.iter_mut().zip(&mut self.ages).zip(line) {
             *age += dt;

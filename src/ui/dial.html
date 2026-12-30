@@ -1,0 +1,15 @@
+<div id="readout">
+  <div id="tuned" role="status" aria-label="Tuned frequency">14.100.000</div>
+  <div id="signal">S0</div>
+</div>
+<div class="row">
+  <div class="keys" role="group" aria-label="Mode">
+    <button id="key-lsb" aria-pressed="false">LSB</button>
+    <button id="key-usb" aria-pressed="false">USB</button>
+    <button id="key-cw" aria-pressed="true">CW</button>
+    <button id="key-am" aria-pressed="false">AM</button>
+    <button id="key-digu" aria-pressed="false">DIGU</button>
+  </div>
+  <select id="mode" class="off"><option value="lsb">LSB</option><option value="usb">USB</option><option value="cw" selected>CW</option><option value="am">AM</option><option value="digu">DIGU</option></select>
+  <select id="filter" aria-label="Filter"><option value="250">250 Hz</option><option value="500" selected>500 Hz</option><option value="1000">1 kHz</option><option value="1800">1.8 kHz</option><option value="2400">2.4 kHz</option><option value="2700">2.7 kHz</option><option value="3000">3 kHz</option><option value="6000">6 kHz</option></select>
+</div>

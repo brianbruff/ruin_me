@@ -1,14 +1,9 @@
 //! A pretend receiver: 192 kHz of the 20 m amateur band as complex (IQ) samples, made up as they're asked for.
 //!
-//! To show a real radio instead, give `Analyzer::push` samples from its driver in place of `Radio::read`'s.
+//! To hear a real radio instead, give `Receiver::push` samples from its driver in place of `Radio::read`'s.
 
-use rustfft::num_complex::Complex32;
+use crate::{CENTER, Complex32, SAMPLE_RATE};
 use std::f64::consts::TAU;
-
-/// Samples a second, and so also how many hertz of the band are seen at once.
-pub const SAMPLE_RATE: f64 = 192_000.0;
-/// The frequency in the middle of what's received, in hertz.
-pub const CENTER: f64 = 14_100_000.0;
 
 /// The noise in each of I and Q, about -111 dB in a bin of a 4096-point FFT.
 const NOISE: f32 = 1.2e-4;
@@ -168,6 +163,12 @@ fn morse(text: &str) -> Vec<bool> {
     }
     keys.extend([false; 14]);
     keys
+}
+
+impl Default for Radio {
+    fn default() -> Radio {
+        Radio::new()
+    }
 }
 
 pub struct Radio {

@@ -2066,11 +2066,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "sdr-engine"
+version = "0.2.1"
+dependencies = [
+ "rustfft",
+]
+
+[[package]]
 name = "sdr-waterfall"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "ruin",
- "rustfft",
+ "sdr-engine",
 ]
 
 [[package]]

@@ -24,6 +24,8 @@ cp macos/icon.icns "$app/Contents/Resources/"
 python3 macos/licenses.py > "$app/Contents/Resources/Licenses.txt"
 sed "s/VERSION/$version/" macos/Info.plist > "$app/Contents/Info.plist"
 cp "macos/How to open.txt" "$folder/"
+cp LICENSE "$folder/License.txt"
+cp LICENSE "$app/Contents/Resources/"
 
 # The app has to run on Macs without Homebrew.
 if otool -L "$app/Contents/MacOS/sdr-waterfall" | tail -n +2 | grep -vE '^\s+(/usr/lib|/System/Library)/'; then

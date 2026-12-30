@@ -1,6 +1,6 @@
 //! Samples to spectra: overlapping, windowed FFTs.
 
-use rustfft::num_complex::Complex32;
+use crate::Complex32;
 use rustfft::{Fft, FftPlanner};
 use std::f64::consts::TAU;
 use std::sync::Arc;
@@ -37,7 +37,12 @@ pub fn window(name: &str, size: usize) -> Vec<f32> {
             (0..size).map(|i| (bessel(beta * (1.0 - at(i).powi(2)).sqrt()) / bessel(beta)) as f32).collect()
         }
         "blackman-harris-7" => cosines(&[
-            0.271_051_400_7, 0.433_297_939_2, 0.218_122_999_5, 0.065_925_446_4, 0.010_811_742_1, 0.000_776_584_8,
+            0.271_051_400_7,
+            0.433_297_939_2,
+            0.218_122_999_5,
+            0.065_925_446_4,
+            0.010_811_742_1,
+            0.000_776_584_8,
             0.000_013_887_2,
         ]),
         _ => cosines(&[0.358_75, 0.488_29, 0.141_28, 0.011_68]), // Blackman-Harris, 4 terms
@@ -106,8 +111,9 @@ impl Analyzer {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::radio::{CENTER, Radio, SAMPLE_RATE};
+    use crate::radio::Radio;
     use crate::trace::decibels;
+    use crate::{CENTER, SAMPLE_RATE};
 
     const SIZE: usize = 4096;
     const WINDOWS: [&str; 7] =
@@ -140,7 +146,9 @@ mod tests {
 
     #[test]
     fn windows_have_their_known_noise_bandwidths() {
-        for (name, bins) in [("rectangular", 1.0), ("hann", 1.5), ("hamming", 1.36), ("blackman-harris-4", 2.0), ("flat-top", 3.77)] {
+        for (name, bins) in
+            [("rectangular", 1.0), ("hann", 1.5), ("hamming", 1.36), ("blackman-harris-4", 2.0), ("flat-top", 3.77)]
+        {
             let found = analyzer(name).noise_bandwidth();
             assert!((found - bins).abs() < 0.02, "{found} for {name}");
         }

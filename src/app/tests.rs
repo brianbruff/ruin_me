@@ -1,13 +1,14 @@
 use super::*;
 use ruin::Role;
 use ruin::test::Page;
+use sdr_engine::MIN_SPAN;
 
 /// The app's page, after 2 seconds of the band.
 fn start() -> (Page, App) {
-    let mut page = Page::from_document(crate::page()).with_size(1200.0, 780.0);
+    let (doc, mut app) = App::new().unwrap();
+    let mut page = Page::from_document(doc).with_size(1200.0, 780.0);
     let problems = page.document().diagnostics();
     assert!(problems.is_empty(), "{problems:?}");
-    let mut app = App::new(page.document_mut()).unwrap();
     run(&mut page, &mut app, 2.0);
     (page, app)
 }
@@ -36,6 +37,13 @@ fn node(page: &Page, id: &str) -> NodeId {
     page.document().element_by_id(id).unwrap()
 }
 
+/// The elements of a class that aren't hidden.
+fn shown(page: &Page, class: &str) -> Vec<NodeId> {
+    let doc = page.document();
+    let has_class = |&n: &NodeId| doc.attr(n, "class").is_some_and(|c| c.split(' ').any(|c| c == class));
+    doc.tree().descendants(doc.tree().root()).filter(has_class).filter(|&n| doc.element_rect(n).is_some()).collect()
+}
+
 /// Sets a control as if the user had.
 fn set(page: &mut Page, app: &mut App, id: &str, value: &str) {
     let control = node(page, id);
@@ -46,7 +54,7 @@ fn set(page: &mut Page, app: &mut App, id: &str, value: &str) {
 
 /// Checks a checkbox, or unchecks it.
 fn toggle(page: &mut Page, app: &mut App, id: &str) {
-    page.document_mut().set_class(app.nodes.panel, "off", false);
+    page.document_mut().set_class(app.ui.setup.node, "off", false);
     page.settle();
     page.focus(node(page, id));
     page.press(" ");
@@ -54,8 +62,8 @@ fn toggle(page: &mut Page, app: &mut App, id: &str) {
 }
 
 /// How many pixels of an element pass `test`.
-fn count(page: &mut Page, id: &str, test: impl Fn([u8; 4]) -> bool) -> usize {
-    let r = page.document().element_rect(node(page, id)).unwrap();
+fn count(page: &mut Page, node: NodeId, test: impl Fn([u8; 4]) -> bool) -> usize {
+    let r = page.document().element_rect(node).unwrap();
     let image = page.render();
     let (xs, ys) = (r.x as u32..(r.x + r.w) as u32, r.y as u32..(r.y + r.h) as u32);
     ys.flat_map(|y| xs.clone().map(move |x| (x, y))).filter(|&(x, y)| test(image.pixel(x, y))).count()
@@ -92,9 +100,9 @@ fn snapshot() {
 #[test]
 fn the_waterfall_shows_stations_over_noise() {
     let (mut page, app) = start();
-    assert!((19..=21).contains(&app.rows.len()), "{} rows", app.rows.len()); // 10 a second
+    assert!((19..=21).contains(&app.receiver.rows().len()), "{} rows", app.receiver.rows().len()); // 10 a second
     let image = page.render();
-    let fall = page.document().element_rect(app.nodes.fall).unwrap();
+    let fall = page.document().element_rect(app.ui.waterfall.node).unwrap();
     let brightness = |freq: f64| {
         let x = fall.x + fall.w * app.view.x(freq) as f32;
         let sum = |i| image.pixel(x as u32 + i, fall.y as u32 + 4)[..3].iter().map(|&c| u32::from(c)).sum::<u32>();
@@ -108,9 +116,9 @@ fn the_waterfall_shows_stations_over_noise() {
 fn the_waterfall_goes_at_the_period_set() {
     let (mut page, mut app) = start();
     set(&mut page, &mut app, "wf-period", "30");
-    let before = app.rows.len();
+    let before = app.receiver.rows().len();
     run(&mut page, &mut app, 5.0);
-    let rows = app.rows.len() - before;
+    let rows = app.receiver.rows().len() - before;
     assert!((9..=11).contains(&rows), "{rows} rows in 5 s"); // 2 a second
 }
 
@@ -118,34 +126,36 @@ fn the_waterfall_goes_at_the_period_set() {
 fn labels_have_text() {
     let (mut page, mut app) = start();
     let light = |p: [u8; 4]| p[1] > 100;
-    for id in ["tick4", "db3", "noise"] {
-        assert!(count(&mut page, id, light) > 10, "#{id}");
+    for class in ["tick", "db", "blob"] {
+        let label = shown(&page, class)[0];
+        assert!(count(&mut page, label, light) > 10, "{class}");
     }
-    page.hover(app.nodes.scope);
+    page.hover(app.ui.scope.node);
     step(&mut page, &mut app);
-    assert!(count(&mut page, "cursor-text", light) > 10);
+    let cursor = node(&page, "cursor-text");
+    assert!(count(&mut page, cursor, light) > 10);
 }
 
 #[test]
 fn a_click_tunes_to_the_frequency_under_it() {
     let (mut page, mut app) = start();
-    let scope = page.document().element_rect(app.nodes.scope).unwrap();
+    let scope = page.document().element_rect(app.ui.scope.node).unwrap();
     page.click_at(scope.x + scope.w * 0.25, scope.y + scope.h * 0.7);
     step(&mut page, &mut app);
-    assert!((app.tuned - 14_052_000.0).abs() < 200.0, "{}", app.tuned);
+    assert!((app.receiver.tuned() - 14_052_000.0).abs() < 200.0, "{}", app.receiver.tuned());
     assert_eq!(app.view, View::ALL);
 }
 
 #[test]
 fn the_wheel_zooms_about_the_pointer_and_moves_the_sliders() {
     let (mut page, mut app) = start();
-    let scope = page.document().element_rect(app.nodes.scope).unwrap();
+    let scope = page.document().element_rect(app.ui.scope.node).unwrap();
     page.click_at(scope.x + scope.w * 0.25, scope.y + scope.h * 0.7);
     page.wheel(0.0, -300.0);
     step(&mut page, &mut app);
     assert!(app.view.span < 90_000.0, "{:?}", app.view);
     assert!((app.view.freq(0.25) - 14_052_000.0).abs() < 200.0, "{:?}", app.view);
-    let zoom: f64 = page.document().value(app.nodes.zoom).unwrap().parse().unwrap();
+    let zoom: f64 = page.document().value(app.ui.bench.zoom).unwrap().parse().unwrap();
     assert!((zoom - 21.6).abs() < 0.2, "{zoom}"); // e^-0.9 of the band, in the 64 times it can be zoomed
 }
 
@@ -160,7 +170,7 @@ fn the_zoom_and_pan_sliders_reach_both_ends() {
     assert!((app.view.freq(1.0) - View::ALL.freq(1.0)).abs() < 1.0);
     page.click(page.get(Role::Button, "Center"));
     step(&mut page, &mut app);
-    assert!((app.view.freq(0.5) - app.tuned).abs() < 1.0);
+    assert!((app.view.freq(0.5) - app.receiver.tuned()).abs() < 1.0);
 }
 
 #[test]
@@ -168,8 +178,8 @@ fn presets_tune_and_set_the_filter() {
     let (mut page, mut app) = start();
     page.click(page.get(Role::Button, "FT8"));
     step(&mut page, &mut app);
-    assert_eq!((app.tuned, app.view.span), (14_074_000.0, 6_000.0));
-    assert_eq!(app.passband(), (14_074_000.0, 14_077_000.0));
+    assert_eq!((app.receiver.tuned(), app.view.span), (14_074_000.0, 6_000.0));
+    assert_eq!(app.receiver.passband(), (14_074_000.0, 14_077_000.0));
 }
 
 #[test]
@@ -177,50 +187,39 @@ fn pause_stops_the_waterfall() {
     let (mut page, mut app) = start();
     page.click(page.get(Role::Button, "Pause"));
     step(&mut page, &mut app);
-    let rows = app.rows.len();
+    let rows = app.receiver.rows().len();
     run(&mut page, &mut app, 1.0);
-    assert_eq!(app.rows.len(), rows);
+    assert_eq!(app.receiver.rows().len(), rows);
     page.click(page.get(Role::Button, "Resume"));
     step(&mut page, &mut app);
     run(&mut page, &mut app, 1.0);
-    assert!(app.rows.len() > rows);
+    assert!(app.receiver.rows().len() > rows);
 }
 
 #[test]
 fn arrow_keys_tune() {
     let (mut page, mut app) = start();
-    page.focus(app.nodes.scope);
+    page.focus(app.ui.scope.node);
     page.press("ArrowRight");
     step(&mut page, &mut app);
-    assert_eq!(app.tuned, 14_100_100.0);
-}
-
-#[test]
-fn the_meter_hears_only_the_filter() {
-    let (mut page, mut app) = start();
-    page.click(page.get(Role::Button, "Teletype"));
-    step(&mut page, &mut app);
-    run(&mut page, &mut app, 2.0);
-    let station = decibels(app.signal);
-    assert!((-76.0..-66.0).contains(&station), "{station} dBm"); // sent at -70, and fading
-    app.tuned = 14_130_000.0;
-    run(&mut page, &mut app, 3.0);
-    let nothing = decibels(app.signal);
-    assert!(nothing < station - 20.0, "{nothing} dBm");
+    assert_eq!(app.receiver.tuned(), 14_100_100.0);
 }
 
 #[test]
 fn the_noise_floor_can_hold_the_grid() {
     let (mut page, mut app) = start();
-    let noise = app.noise.db.unwrap();
+    let noise = app.receiver.noise().unwrap();
     assert!((-116.0..-108.0).contains(&noise), "{noise}");
     let set_to = app.settings.grid;
     toggle(&mut page, &mut app, "nf-follow");
-    let grid = app.grid();
+    let grid = app.settings.levels(app.receiver.noise());
     assert!((grid.floor - (noise - 5.0)).abs() <= 1.0, "{grid:?} with noise at {noise}");
     assert_eq!(grid.ceiling, set_to.ceiling);
     toggle(&mut page, &mut app, "nf-delta");
-    assert_eq!(app.grid().ceiling - app.grid().floor, set_to.ceiling - set_to.floor);
+    assert_eq!(
+        app.settings.levels(app.receiver.noise()).ceiling - app.settings.levels(app.receiver.noise()).floor,
+        set_to.ceiling - set_to.floor
+    );
 }
 
 #[test]
@@ -228,13 +227,13 @@ fn peaks_blobs_and_the_grid_can_be_turned_off() {
     let (mut page, mut app) = start();
     page.click(page.get(Role::Button, "Setup"));
     step(&mut page, &mut app);
-    let blobs = app.blobs.0.len();
+    let blobs = app.ui.panadapter.blobs.0.len();
     page.click(page.get(Role::Button, "Pause")); // so that only the peaks change
     step(&mut page, &mut app);
     let with = page.render();
     toggle(&mut page, &mut app, "peaks");
     let without = page.render();
-    let r = page.document().element_rect(app.nodes.panadapter).unwrap();
+    let r = page.document().element_rect(app.ui.panadapter.node).unwrap();
     let places = (0..r.h as u32).flat_map(|y| (0..r.w as u32).map(move |x| (x, y)));
     let changed = places.filter(|&(x, y)| with.pixel(x, y) != without.pixel(x, y)).count();
     assert!(changed > 500, "{changed} pixels are peaks");
@@ -244,11 +243,11 @@ fn peaks_blobs_and_the_grid_can_be_turned_off() {
     assert_eq!(blobs, 3);
     toggle(&mut page, &mut app, "blobs");
     run(&mut page, &mut app, 0.1);
-    assert!(app.blobs.0.is_empty());
+    assert!(app.ui.panadapter.blobs.0.is_empty());
 
-    assert!(page.document().element_rect(node(&page, "db3")).is_some());
+    assert!(!shown(&page, "db").is_empty());
     toggle(&mut page, &mut app, "grid");
-    assert!(page.document().element_rect(node(&page, "db3")).is_none());
+    assert!(shown(&page, "db").is_empty());
 }
 
 #[test]
@@ -265,8 +264,8 @@ fn every_fft_size_window_and_averaging_works_live() {
         for value in values {
             set(&mut page, &mut app, id, value);
             run(&mut page, &mut app, 0.4);
-            assert_eq!(app.line.len(), app.settings.fft);
-            assert!(app.line.iter().all(|db| db.is_finite()), "{id} {value}");
+            assert_eq!(app.receiver.line().len(), app.settings.receiver.fft);
+            assert!(app.receiver.line().iter().all(|db| db.is_finite()), "{id} {value}");
         }
     }
 }
@@ -275,7 +274,8 @@ fn every_fft_size_window_and_averaging_works_live() {
 fn layouts_show_what_they_say() {
     let (mut page, mut app) = start();
     let shown = |page: &Page, app: &App| {
-        [app.nodes.panadapter, app.nodes.fall].map(|n| page.document().element_rect(n).is_some_and(|r| r.h > 1.0))
+        [app.ui.panadapter.node, app.ui.waterfall.node]
+            .map(|n| page.document().element_rect(n).is_some_and(|r| r.h > 1.0))
     };
     assert_eq!(shown(&page, &app), [true, true]);
     set(&mut page, &mut app, "layout", "panadapter");
@@ -287,18 +287,12 @@ fn layouts_show_what_they_say() {
 #[test]
 fn setup_opens_and_closes() {
     let (mut page, mut app) = start();
-    let open = |page: &Page, app: &App| page.document().element_rect(app.nodes.panel).is_some();
+    let open = |page: &Page, app: &App| page.document().element_rect(app.ui.setup.node).is_some();
     for expected in [true, false] {
         page.click(page.get(Role::Button, "Setup"));
         step(&mut page, &mut app);
         assert_eq!(open(&page, &app), expected);
     }
-}
-
-#[test]
-fn frequencies_read_as_on_a_radio() {
-    assert_eq!(dotted(14_074_000.4), "14.074.000");
-    assert_eq!(dotted(7_005_020.0), "7.005.020");
 }
 
 #[test]
@@ -319,8 +313,7 @@ fn frequency_labels_keep_apart_when_there_is_little_room() {
     step(&mut page, &mut app);
     app.stale = true; // as the next row makes it, now that the display's narrower
     step(&mut page, &mut app);
-    let labels: Vec<f32> =
-        app.nodes.ticks.iter().filter_map(|&n| page.document().element_rect(n)).map(|r| r.x).collect();
+    let labels: Vec<f32> = shown(&page, "tick").iter().map(|&n| page.document().element_rect(n).unwrap().x).collect();
     assert!(labels.len() >= 3, "{labels:?}");
     assert!(labels.windows(2).all(|w| w[1] - w[0] > 60.0), "{labels:?}");
 }
@@ -349,9 +342,9 @@ fn settings_come_back_in_the_next_run() {
     let (mut next_page, mut next) = start();
     next.keep_in(next_page.document_mut(), file.clone());
     assert_eq!(next.state(next_page.document()), app.state(page.document()));
-    assert_eq!((next.tuned, next.view), (14_074_000.0, app.view));
-    assert_eq!((next.settings.period, next.settings.show_peaks), (0.2, false));
-    assert_eq!(next.passband(), (14_074_000.0, 14_077_000.0));
+    assert_eq!((next.receiver.tuned(), next.view), (14_074_000.0, app.view));
+    assert_eq!((next.settings.receiver.period, next.settings.show_peaks), (0.2, false));
+    assert_eq!(next.receiver.passband(), (14_074_000.0, 14_077_000.0));
     std::fs::remove_dir_all(file.parent().unwrap()).unwrap();
 }
 
@@ -371,7 +364,7 @@ fn mode_keys_set_the_mode_and_show_it() {
     let (mut page, mut app) = start();
     page.click(page.get(Role::Button, "LSB"));
     step(&mut page, &mut app);
-    assert_eq!(app.passband(), (app.tuned - 2700.0, app.tuned));
+    assert_eq!(app.receiver.passband(), (app.receiver.tuned() - 2700.0, app.receiver.tuned()));
     let pressed = |page: &Page, id| page.document().attr(node(page, id), "aria-pressed") == Some("true");
     assert!(pressed(&page, "key-lsb") && !pressed(&page, "key-cw"));
     page.click(page.get(Role::Button, "FT8"));
@@ -404,13 +397,16 @@ fn an_empty_waterfall_is_black() {
 fn a_damaged_file_does_no_harm() {
     let (mut page, mut app) = start();
     let before = app.state(page.document());
-    app.restore(page.document_mut(), "tuned NaN\nspan inf\nfft 7\npalette mauve\nwf-period x\ntuned\nnothing 3\n\u{0}\n");
+    app.restore(
+        page.document_mut(),
+        "tuned NaN\nspan inf\nfft 7\npalette mauve\nwf-period x\ntuned\nnothing 3\n\u{0}\n",
+    );
     assert_eq!(app.state(page.document()), before);
     app.restore(page.document_mut(), "tuned 1e30\nlow -5\nspan 0\nwf-period 9000\n");
     run(&mut page, &mut app, 0.2);
-    assert_eq!(app.tuned, View::ALL.freq(1.0));
+    assert_eq!(app.receiver.tuned(), View::ALL.freq(1.0));
     assert_eq!(app.view, View { low: View::ALL.low, span: MIN_SPAN });
-    assert_eq!(app.settings.period, 1.0);
+    assert_eq!(app.settings.receiver.period, 1.0);
 }
 
 #[test]
@@ -420,8 +416,16 @@ fn reset_restores_the_controls_and_keeps_the_station() {
     step(&mut page, &mut app);
     set(&mut page, &mut app, "fft", "8192");
     toggle(&mut page, &mut app, "nf-follow");
-    app.hear(page.document_mut(), app.nodes.reset, EventKind::Activated);
+    app.hear(page.document_mut(), app.ui.setup.reset, EventKind::Activated);
     assert_eq!(controls(page.document()), app.defaults);
-    assert_eq!((app.settings.fft, app.settings.follow_noise), (4096, None));
-    assert_eq!(app.tuned, 14_074_000.0);
+    assert_eq!((app.settings.receiver.fft, app.settings.follow_noise), (4096, None));
+    assert_eq!(app.receiver.tuned(), 14_074_000.0);
+}
+
+#[test]
+fn peak_hold_can_change_while_paused() {
+    let (mut page, mut app) = start();
+    page.click(page.get(Role::Button, "Pause"));
+    step(&mut page, &mut app);
+    set(&mut page, &mut app, "peak-hold", "5000");
 }

@@ -1,11 +1,24 @@
+[workspace]
+members = ["engine"]
+default-members = [".", "engine"]
+
+[workspace.package]
+version = "0.2.1"
+edition = "2024"
+license = "GPL-3.0-or-later"
+repository = "https://github.com/brianbruff/ruin_me"
+
 [package]
 name = "sdr-waterfall"
-version = "0.2.0"
-edition = "2024"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
 
 [dependencies]
 ruin = { version = "0.220.1", features = ["window"] }
-rustfft = "6.4.1"
+sdr-engine = { path = "engine" }
 
 # The FFT and the waterfall's pixels are too slow to draw live without optimization.
 [profile.dev]

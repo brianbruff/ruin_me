@@ -2,29 +2,16 @@
 //! the display options of OpenHPSDR Thetis.
 
 mod app;
-mod blobs;
-mod carbon;
-mod embers;
-mod radio;
-mod settings;
-mod spectrum;
 mod store;
-mod trace;
-mod view;
+mod ui;
 
-use ruin::Document;
 use ruin::window::{AppInput, FrameFn, Options, run_app};
 
-fn page() -> Document {
-    Document::from_html("waterfall.html", include_str!("../ui/waterfall.html"))
-}
-
 fn main() -> Result<(), String> {
-    let mut doc = page();
+    let (mut doc, mut app) = app::App::new()?;
     for problem in doc.diagnostics() {
         eprintln!("{}: {}", problem.code, problem.message);
     }
-    let mut app = app::App::new(&mut doc)?;
     if let Some(file) = store::path() {
         app.keep_in(&mut doc, file);
     }

@@ -8,3 +8,6 @@ SDR Waterfall needs a Mac with Apple silicon (M1 or later) and macOS 11 or later
    Open.
 
 You only do this once. The radio signals are simulated: no radio is needed.
+
+SDR Waterfall is free software under the GNU General Public License, version 3 or later, with no warranty. See
+License.txt. Its source code is at https://github.com/brianbruff/ruin_me

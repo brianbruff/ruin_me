@@ -1,0 +1,11 @@
+[package]
+name = "sdr-engine"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+# Nothing here may draw: an app, or a server for browsers, does that with what the engine gives it.
+[dependencies]
+rustfft = "6.4.1"

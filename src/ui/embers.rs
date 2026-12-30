@@ -83,7 +83,8 @@ impl Embers {
                         let (dx, dy) = ((x as f32 + 0.5 - cx) * scale.0, (y as f32 + 0.5 - cy) * scale.1);
                         // Its edge is soft, and so is the whole halo.
                         let inside = radius - (dx * dx + dy * dy).sqrt();
-                        let covered = if size > 1.0 { (inside / radius * 1.6).min(1.0) } else { (inside + 0.5).min(1.0) };
+                        let covered =
+                            if size > 1.0 { (inside / radius * 1.6).min(1.0) } else { (inside + 0.5).min(1.0) };
                         if covered > 0.0 {
                             let i = (y * width + x) * 4;
                             under(&mut pixels[i..i + 4], color, glow * strength * covered);
