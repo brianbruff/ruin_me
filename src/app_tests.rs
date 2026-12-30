@@ -61,6 +61,34 @@ fn count(page: &mut Page, id: &str, test: impl Fn([u8; 4]) -> bool) -> usize {
     ys.flat_map(|y| xs.clone().map(move |x| (x, y))).filter(|&(x, y)| test(image.pixel(x, y))).count()
 }
 
+/// Draws the page to look at: `SNAPSHOT=folder cargo test snapshot -- --ignored`.
+#[test]
+#[ignore]
+fn snapshot() {
+    let folder = PathBuf::from(std::env::var("SNAPSHOT").expect("SNAPSHOT is where the pictures go"));
+    let shots = [("wide", 1280.0, 820.0, false), ("setup", 1280.0, 820.0, true), ("small", 820.0, 600.0, false)];
+    for (name, width, height, setup) in shots {
+        let (mut page, mut app) = start();
+        page.document_mut().set_system_fonts(true);
+        page.resize(width, height);
+        if setup {
+            page.click(page.get(Role::Button, "Voice"));
+            step(&mut page, &mut app);
+            page.click(page.get(Role::Button, "Setup"));
+            step(&mut page, &mut app);
+        }
+        run(&mut page, &mut app, 22.0);
+        let image = page.render();
+        let (w, h) = (width as u32, height as u32);
+        let mut file = format!("P6 {w} {h} 255\n").into_bytes();
+        file.extend((0..h).flat_map(|y| (0..w).map(move |x| (x, y))).flat_map(|(x, y)| {
+            let [r, g, b, _] = image.pixel(x, y);
+            [r, g, b]
+        }));
+        std::fs::write(folder.join(name).with_extension("ppm"), file).unwrap();
+    }
+}
+
 #[test]
 fn the_waterfall_shows_stations_over_noise() {
     let (mut page, app) = start();
@@ -198,14 +226,22 @@ fn the_noise_floor_can_hold_the_grid() {
 #[test]
 fn peaks_blobs_and_the_grid_can_be_turned_off() {
     let (mut page, mut app) = start();
-    let reddish = |[r, g, b, _]: [u8; 4]| r > 130 && r > g.saturating_add(50) && r > b.saturating_add(50);
-    toggle(&mut page, &mut app, "pan-gradient"); // it has reds of its own
-    let with = count(&mut page, "panadapter", reddish);
+    page.click(page.get(Role::Button, "Setup"));
+    step(&mut page, &mut app);
+    let blobs = app.blobs.0.len();
+    page.click(page.get(Role::Button, "Pause")); // so that only the peaks change
+    step(&mut page, &mut app);
+    let with = page.render();
     toggle(&mut page, &mut app, "peaks");
-    let without = count(&mut page, "panadapter", reddish);
-    assert!(with > without + 500, "{with} with peaks, {without} without");
+    let without = page.render();
+    let r = page.document().element_rect(app.nodes.panadapter).unwrap();
+    let places = (0..r.h as u32).flat_map(|y| (0..r.w as u32).map(move |x| (x, y)));
+    let changed = places.filter(|&(x, y)| with.pixel(x, y) != without.pixel(x, y)).count();
+    assert!(changed > 500, "{changed} pixels are peaks");
+    page.click(page.get(Role::Button, "Resume"));
+    step(&mut page, &mut app);
 
-    assert_eq!(app.blobs.0.len(), 3);
+    assert_eq!(blobs, 3);
     toggle(&mut page, &mut app, "blobs");
     run(&mut page, &mut app, 0.1);
     assert!(app.blobs.0.is_empty());
@@ -328,6 +364,40 @@ fn closing_saves_at_once() {
     app.save(page.document(), true);
     assert!(std::fs::read_to_string(&file).unwrap().contains("wf-period 12\n"));
     std::fs::remove_dir_all(file.parent().unwrap()).unwrap();
+}
+
+#[test]
+fn mode_keys_set_the_mode_and_show_it() {
+    let (mut page, mut app) = start();
+    page.click(page.get(Role::Button, "LSB"));
+    step(&mut page, &mut app);
+    assert_eq!(app.passband(), (app.tuned - 2700.0, app.tuned));
+    let pressed = |page: &Page, id| page.document().attr(node(page, id), "aria-pressed") == Some("true");
+    assert!(pressed(&page, "key-lsb") && !pressed(&page, "key-cw"));
+    page.click(page.get(Role::Button, "FT8"));
+    step(&mut page, &mut app);
+    assert!(pressed(&page, "key-digu") && !pressed(&page, "key-lsb"));
+}
+
+#[test]
+fn the_old_default_fill_gives_way_once() {
+    let file = temporary("fill");
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    for (text, gradient) in [("pan-gradient on\n", false), ("look 2\npan-gradient on\n", true)] {
+        std::fs::write(&file, text).unwrap();
+        let (mut page, mut app) = start();
+        app.keep_in(page.document_mut(), file.clone());
+        assert_eq!(app.settings.gradient, gradient);
+    }
+    std::fs::remove_dir_all(file.parent().unwrap()).unwrap();
+}
+
+#[test]
+fn an_empty_waterfall_is_black() {
+    let (mut page, _app) = start();
+    let r = page.document().element_rect(node(&page, "fall")).unwrap();
+    let image = page.render();
+    assert_eq!(image.pixel((r.x + 40.0) as u32, (r.y + r.h - 40.0) as u32), [0, 0, 0, 255]);
 }
 
 #[test]

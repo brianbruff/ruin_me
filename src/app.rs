@@ -1,10 +1,12 @@
 //! The app behind `ui/waterfall.html`: hears its controls, and draws the panadapter and waterfall into it.
 
 use crate::blobs::Blobs;
+use crate::carbon;
+use crate::embers::Embers;
 use crate::radio::{Radio, SAMPLE_RATE};
-use crate::settings::{FPS, Settings, find, s_units};
-use crate::store;
+use crate::settings::{FPS, Settings, find, needle, s_units};
 use crate::spectrum::{Analyzer, window};
+use crate::store;
 use crate::trace::{NoiseFloor, Peaks, Smoother, decibels};
 use crate::view::{Detector, Graph, Levels, MIN_SPAN, View, waterfall};
 use ruin::image::Image;
@@ -16,7 +18,7 @@ use std::sync::Arc;
 
 /// The pictures' sizes, stretched to fit the page.
 const WATERFALL: (usize, usize) = (1200, 480);
-const GRAPH: (usize, usize) = (1200, 300);
+const GRAPH: (usize, usize) = (1400, 340);
 /// Seconds the S-meter averages over.
 const METER: f32 = 0.4;
 /// Seconds after the last change that settings are saved: once for a drag, not for each step of it.
@@ -33,6 +35,10 @@ const PRESETS: [(&str, f64, f64, f64, &str, &str); 5] = [
     ("go-rtty", 14_085_000.0, 14_085_000.0, 6_000.0, "digu", "500"),
     ("go-voice", 14_150_000.0, 14_160_000.0, 40_000.0, "usb", "2700"),
 ];
+
+/// The mode keys, and the value of `#mode` that each stands for.
+const MODES: [(&str, &str); 5] =
+    [("key-lsb", "lsb"), ("key-usb", "usb"), ("key-cw", "cw"), ("key-am", "am"), ("key-digu", "digu")];
 
 /// The elements the app changes.
 struct Nodes {
@@ -52,6 +58,7 @@ struct Nodes {
     blobs: Vec<NodeId>,
     tuned: NodeId,
     signal: NodeId,
+    needle: NodeId,
     span: NodeId,
     setup: NodeId,
     panel: NodeId,
@@ -64,6 +71,7 @@ struct Nodes {
     zoom: NodeId,
     pan: NodeId,
     presets: Vec<NodeId>,
+    modes: Vec<NodeId>,
 }
 
 impl Nodes {
@@ -87,6 +95,7 @@ impl Nodes {
             blobs: all("blob-", 20)?,
             tuned: id("tuned")?,
             signal: id("signal")?,
+            needle: id("needle")?,
             span: id("span")?,
             setup: id("setup")?,
             panel: id("panel")?,
@@ -98,6 +107,7 @@ impl Nodes {
             filter_width: id("filter")?,
             zoom: id("zoom")?,
             pan: id("pan")?,
+            modes: MODES.iter().map(|m| id(m.0)).collect::<Result<_, _>>()?,
             presets: PRESETS.iter().map(|p| id(p.0)).collect::<Result<_, _>>()?,
         })
     }
@@ -134,6 +144,7 @@ pub struct App {
     /// The weakest level in the waterfall lately, for its AGC.
     weakest: Option<f32>,
     blobs: Blobs,
+    embers: Embers,
     /// The power the filter lets through, averaged as an S-meter's needle is.
     signal: f32,
     /// Seconds until the waterfall's next row.
@@ -180,6 +191,7 @@ impl App {
             noise: NoiseFloor::default(),
             weakest: None,
             blobs: Blobs::default(),
+            embers: Embers::new(),
             signal: 0.0,
             due: 0.0,
             rows: VecDeque::with_capacity(WATERFALL.1),
@@ -198,6 +210,9 @@ impl App {
             stale: true,
             settings,
         };
+        let summit = Image::decode(include_bytes!("../ui/summit.jpg")).map_err(|e| e.to_string())?;
+        show(doc, "app://carbon", (carbon::TILE, carbon::TILE), carbon::tile());
+        doc.set_image("app://summit", Arc::new(summit));
         app.draw(doc);
         Ok(app)
     }
@@ -205,6 +220,8 @@ impl App {
     /// Keeps settings in `file` from now on, and takes up those that are there.
     pub fn keep_in(&mut self, doc: &mut Document, file: PathBuf) {
         match store::load(&file) {
+            // Files from before the picture have the old default, a fill in the waterfall's colors, chosen or not.
+            Ok(text) if !text.contains("look 2\n") => self.restore(doc, &text.replace("pan-gradient on\n", "")),
             Ok(text) => self.restore(doc, &text),
             // It's there but can't be read: leave it be.
             Err(problem) => return eprintln!("{}: {problem}", file.display()),
@@ -216,7 +233,7 @@ impl App {
 
     /// Everything that's kept, as text.
     fn state(&self, doc: &Document) -> String {
-        format!("tuned {}\nlow {}\nspan {}\n{}", self.tuned, self.view.low, self.view.span, controls(doc))
+        format!("look 2\ntuned {}\nlow {}\nspan {}\n{}", self.tuned, self.view.low, self.view.span, controls(doc))
     }
 
     /// Sets what `text` has. Names and values that mean nothing, as from another version, change nothing.
@@ -269,18 +286,23 @@ impl App {
         let passed = (time - self.last.replace(time).unwrap_or(time)).clamp(0.0, 0.25);
         let samples = if self.paused { 0 } else { (passed * SAMPLE_RATE) as usize };
         self.receive(samples);
+        self.embers.drift(passed as f32);
         self.follow_blobs(samples as f32 / SAMPLE_RATE as f32);
         if std::mem::take(&mut self.stale) {
             self.draw(doc);
-        } else if samples > 0 && time >= self.drawn + 0.9 / f64::from(FPS) {
+        } else if passed > 0.0 && time >= self.drawn + 0.9 / f64::from(FPS) {
             // Fast displays ask for more frames than there are spectra to show.
             self.drawn = time;
             self.draw_panadapter(doc);
         }
-        if time >= self.metered + 0.25 && !self.line.is_empty() {
-            self.metered = time;
+        if !self.line.is_empty() {
             let dbm = decibels(self.signal);
-            write(doc, self.nodes.signal, &format!("{}  {dbm:.0} dBm", s_units(dbm)));
+            // Around the pivot that the page's needle is drawn from.
+            doc.set_attr(self.nodes.needle, "transform", Some(&format!("rotate({:.1} 110 162)", needle(dbm))));
+            if time >= self.metered + 0.25 {
+                self.metered = time;
+                write(doc, self.nodes.signal, &format!("{}\n{dbm:.0} dBm", s_units(dbm)));
+            }
         }
         self.follow_pointer(doc);
         self.save(doc, false);
@@ -348,6 +370,9 @@ impl App {
                     doc.set_value(self.nodes.filter_width, filter);
                     self.look(doc, View::around(center, span));
                     self.configure(doc);
+                } else if let Some(i) = self.nodes.modes.iter().position(|&n| n == node) {
+                    doc.set_value(self.nodes.mode, MODES[i].1);
+                    self.hear(doc, self.nodes.mode, EventKind::Edited);
                 }
             }
             EventKind::Edited if node == self.nodes.zoom || node == self.nodes.pan => {
@@ -442,6 +467,10 @@ impl App {
             self.peaks = Peaks::default();
         }
         self.settings = settings;
+        let mode = doc.value(self.nodes.mode).unwrap_or_default().to_string();
+        for (&key, (_, value)) in self.nodes.modes.iter().zip(MODES) {
+            doc.set_attr(key, "aria-pressed", Some(if value == mode { "true" } else { "false" }));
+        }
         self.stale = true;
     }
 
@@ -555,7 +584,7 @@ impl App {
             columns
         };
         let peaks = s.show_peaks.then(|| columns(&self.peaks.db));
-        let picture = Graph {
+        let mut picture = Graph {
             line: &columns(&self.line),
             peaks: peaks.as_deref(),
             noise: self.noise.db.filter(|_| s.show_noise),
@@ -568,6 +597,8 @@ impl App {
             thickness: s.thickness,
         }
         .draw(GRAPH.1);
+        let shown = self.rect(doc, n.panadapter);
+        self.embers.draw(&mut picture, GRAPH.0, (shown.w / GRAPH.0 as f32, shown.h.max(1.0) / GRAPH.1 as f32));
         show(doc, "app://graph", GRAPH, picture);
 
         // How far down a level is, from 0 to 1.
@@ -587,7 +618,7 @@ impl App {
         let noise = self.noise.db.filter(|_| s.show_noise);
         doc.set_class(n.noise, "off", noise.is_none());
         if let Some(db) = noise {
-            write(doc, n.noise_text, &format!("NF {db:.0} dBm"));
+            write(doc, n.noise_text, &format!("Noise {db:.0} dBm"));
             place(doc, n.noise, &[("top", down(db))]);
         }
         for (i, &node) in n.blobs.iter().enumerate() {

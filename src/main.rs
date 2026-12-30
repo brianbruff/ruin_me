@@ -3,6 +3,8 @@
 
 mod app;
 mod blobs;
+mod carbon;
+mod embers;
 mod radio;
 mod settings;
 mod spectrum;
@@ -27,8 +29,9 @@ fn main() -> Result<(), String> {
         app.keep_in(&mut doc, file);
     }
     let options = Options {
-        size: (1200.0, 780.0),
-        min_size: Some((820.0, 520.0)),
+        size: (1280.0, 820.0),
+        min_size: Some((820.0, 600.0)),
+        system_fonts: true,
         // The close button asks the app, which saves and then closes. Otherwise the window goes without another frame.
         confirm_close: true,
         // Ruin 0.220.1 can hang as it closes on a Mac with threads of its own: the window's thread waits for the one

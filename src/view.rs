@@ -223,13 +223,14 @@ type Paint = ([f32; 3], f32);
 impl Graph<'_> {
     /// Draws it: RGBA, `line.len()` wide and see-through where there's nothing.
     pub fn draw(&self, height: usize) -> Vec<u8> {
-        const LINE: [f32; 3] = [235.0, 242.0, 244.0];
-        const PEAKS: [f32; 3] = [255.0, 122.0, 89.0];
-        const NOISE: [f32; 3] = [240.0, 210.0, 90.0];
-        const GRID: [f32; 3] = [150.0, 175.0, 190.0];
-        const GRID_ALPHA: f32 = 0.16;
-        const FILL_ALPHA: f32 = 0.5;
-        const FILL: [f32; 3] = [60.0, 130.0, 170.0];
+        const LINE: [f32; 3] = [255.0, 246.0, 226.0];
+        const PEAKS: [f32; 3] = [255.0, 208.0, 150.0];
+        const NOISE: [f32; 3] = [255.0, 226.0, 170.0];
+        const GRID: [f32; 3] = [255.0, 232.0, 200.0];
+        const GRID_ALPHA: f32 = 0.09;
+        // Light that's stronger the higher it reaches, so that what's behind the noise still shows.
+        let fill_alpha = |row: usize| 0.08 + 0.72 * (1.0 - row as f32 / height as f32);
+        const FILL: [f32; 3] = [255.0, 176.0, 84.0];
         let width = self.line.len();
         let y = |db: f32| (1.0 - self.levels.level(db)) * height as f32;
         let curve = |row: &[f32]| row.iter().map(|&db| y(db)).collect::<Vec<f32>>();
@@ -260,7 +261,7 @@ impl Graph<'_> {
                 over(&mut paint, GRID, GRID_ALPHA);
             }
             if self.fill {
-                over(&mut paint, fills[row], FILL_ALPHA);
+                over(&mut paint, fills[row], fill_alpha(row));
             }
             bytes(paint)
         };
@@ -292,18 +293,18 @@ impl Graph<'_> {
                     over(&mut paint, GRID, GRID_ALPHA);
                 }
                 if self.fill {
-                    over(&mut paint, fills[row], FILL_ALPHA * covered((line[x], height as f32)));
+                    over(&mut paint, fills[row], fill_alpha(row) * covered((line[x], height as f32)));
                 }
                 if let (Some(peaks), Some(peak_span)) = (&peaks, peak_span) {
                     if self.fill_peaks {
                         over(&mut paint, PEAKS, 0.28 * covered((peaks[x], line[x])));
                     }
-                    over(&mut paint, PEAKS, 0.85 * covered(peak_span));
+                    over(&mut paint, PEAKS, 0.6 * covered(peak_span));
                 }
                 if let Some(at) = noise
                     && x / 6 % 2 == 0
                 {
-                    over(&mut paint, NOISE, 0.8 * covered((at - 0.5, at + 0.5)));
+                    over(&mut paint, NOISE, 0.45 * covered((at - 0.5, at + 0.5)));
                 }
                 over(&mut paint, LINE, covered(line_span));
                 let i = (row * width + x) * 4;
@@ -412,7 +413,7 @@ mod tests {
             thickness: 1.0,
         };
         let pixels = graph.draw(100);
-        let drawn: Vec<usize> = (0..100).filter(|y| pixels[(y * 10 + 5) * 4 + 3] > 100).collect();
+        let drawn: Vec<usize> = (0..100).filter(|y| pixels[(y * 10 + 5) * 4 + 3] > 60).collect();
         assert_eq!(drawn, [19, 20, 49, 50]);
     }
 

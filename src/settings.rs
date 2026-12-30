@@ -192,6 +192,15 @@ pub fn s_units(dbm: f32) -> String {
     }
 }
 
+/// How far the S-meter's needle turns for a level, in degrees from upright. Its scale has S0 to S9 on a little more
+/// than half, and the 60 dB over S9 on the rest, as in the page.
+pub fn needle(dbm: f32) -> f32 {
+    let over = dbm + 73.0;
+    let part = if over <= 0.0 { 0.56 * (1.0 + over / 54.0) } else { 0.56 + 0.44 * over / 60.0 };
+    // It rests a little under the scale, and stops a little past it.
+    (part * 82.0 - 41.0).clamp(-43.0, 43.0)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -200,6 +209,13 @@ mod tests {
     fn s_units_are_the_usual_ones() {
         let shown = [-127.0, -121.0, -79.0, -73.0, -63.0, -53.0].map(s_units);
         assert_eq!(shown, ["S0", "S1", "S8", "S9", "S9+10", "S9+20"]);
+    }
+
+    #[test]
+    fn the_needle_points_at_its_scale() {
+        assert_eq!([-127.0, -13.0].map(needle), [-41.0, 41.0]);
+        assert!((needle(-73.0) - 4.92).abs() < 0.01);
+        assert_eq!([-200.0, 20.0].map(needle), [-43.0, 43.0]);
     }
 
     #[test]

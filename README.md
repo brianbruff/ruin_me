@@ -23,6 +23,9 @@ Settings, and where you were tuned, are kept for the next run in `sdr-waterfall/
 `~/Library/Application Support` on a Mac, `%APPDATA%` on Windows and `~/.config` on Linux. **Reset to defaults** is at
 the bottom of Setup.
 
+The lettering is DIN, which Macs have. Elsewhere it falls back to Ruin's own font. To draw the page to pictures while you
+work on it, run `SNAPSHOT=some-folder cargo test snapshot -- --ignored`.
+
 To make a Mac app to share, run `macos/package.sh`. It puts the app and a zip of it in `target/mac`. The app is for Apple
 silicon, and isn't notarized, so the zip has instructions for opening it the first time.
 
@@ -35,6 +38,8 @@ silicon, and isn't notarized, so the zip has instructions for opening it the fir
 | `src/settings.rs` | Reads the Setup panel, and the modes, filters and S-meter's units |
 | `src/store.rs` | Loads and saves the settings file |
 | `src/view.rs` | Zoom, detectors, palettes, and drawing both displays |
+| `src/carbon.rs` | Weaves the faceplate's carbon fiber |
+| `src/embers.rs` | Moves and draws the embers behind the panadapter |
 | `src/app.rs` | Handles the page's controls and gives it new pictures |
 | `ui/waterfall.html` | The window's layout and style |
 
