@@ -111,6 +111,8 @@ pub struct Receiver {
     /// Seconds until the waterfall's next row.
     due: f32,
     rows: VecDeque<Row>,
+    /// Rows made since the start, which numbers them.
+    made: u64,
 }
 
 impl Receiver {
@@ -127,6 +129,7 @@ impl Receiver {
             signal: 0.0,
             due: 0.0,
             rows: VecDeque::with_capacity(HISTORY),
+            made: 0,
             config,
         }
     }
@@ -177,6 +180,7 @@ impl Receiver {
                 let low = self.noise.db.filter(|_| config.agc_from_noise).unwrap_or(*weakest);
                 self.rows.truncate(HISTORY - 1);
                 self.rows.push_front(Row { db, low });
+                self.made += 1;
                 new_row = true;
             }
         });
@@ -221,6 +225,11 @@ impl Receiver {
     /// The level of what the filter lets through, in decibels.
     pub fn signal(&self) -> f32 {
         decibels(self.signal)
+    }
+
+    /// How many rows there have been: the number of the newest.
+    pub fn made(&self) -> u64 {
+        self.made
     }
 
     /// The waterfall, newest row first.
@@ -276,6 +285,7 @@ mod tests {
         listen(&mut receiver, &mut radio, 5.0);
         let rows = receiver.rows().len();
         assert!((9..=11).contains(&rows), "{rows} rows in 5 s");
+        assert_eq!(receiver.made(), rows as u64);
     }
 
     #[test]

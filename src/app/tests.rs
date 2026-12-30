@@ -356,3 +356,57 @@ fn reset_restores_the_controls_and_keeps_the_station() {
     assert_eq!((app.settings.receiver.fft, app.settings.follow_noise), (4096, None));
     assert_eq!(app.receiver.tuned(), 14_074_000.0);
 }
+
+#[test]
+fn sharing_is_off_until_asked_and_its_code_is_kept() {
+    let file = temporary("shared");
+    let mut app = App::new();
+    app.port = 0;
+    app.keep_in(file.clone());
+    assert!(app.feed.is_none() && app.code.is_none());
+    app.toggle("share");
+    let code = app.feed().expect("listening").code;
+    app.toggle("share");
+    assert!(app.feed.is_none());
+    app.save(true);
+    let mut next = App::new();
+    next.port = 0;
+    next.keep_in(file.clone());
+    next.toggle("share");
+    assert_eq!(next.feed().map(|feed| feed.code), Some(code));
+    std::fs::remove_dir_all(file.parent().unwrap()).unwrap();
+}
+
+#[test]
+fn settings_from_0_3_0_load() {
+    let mut app = App::new();
+    app.restore("look 2\ntuned 14074000\nlow 14071000\nspan 6000\npalette fire\nwf-period 12\n");
+    assert_eq!((app.receiver.tuned(), app.controls.choice("palette")), (14_074_000.0, "fire"));
+    assert!(!app.settings.share && app.feed.is_none() && app.code.is_none());
+}
+
+#[test]
+fn a_watch_tunes_through_the_app() {
+    let mut app = App::new();
+    app.port = 0;
+    app.look(View::around(14_100_000.0, 6_000.0));
+    app.toggle("share");
+    let feed = app.feed().expect("listening");
+    let (port, code) = (feed.port, feed.code);
+    let reply = crate::feed::tests::ask(port, &crate::feed::tests::post("freq=14074000", code));
+    assert!(reply.starts_with("HTTP/1.1 204"), "{reply}");
+    app.advance(0.0);
+    assert_eq!(app.receiver.tuned(), 14_074_000.0);
+    assert!((0.0..=1.0).contains(&app.view.x(14_074_000.0)));
+}
+
+#[test]
+fn setup_shows_what_to_type_into_the_watch() {
+    let mut window = start();
+    window.state.port = 0;
+    press(&mut window, "button", "Setup");
+    set(&mut window, "share", "on"); // it's at the foot of the panel, scrolled out of sight
+    let feed = window.state.feed().expect("listening");
+    assert!(!feed.addresses.is_empty());
+    assert!(window.overflow_warnings().is_empty(), "{:?}", window.overflow_warnings());
+}

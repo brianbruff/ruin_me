@@ -2,6 +2,7 @@
 //! them both. `ui` draws the window from what's here.
 
 use crate::controls::{Controls, Settings};
+use crate::feed::{self, Feed};
 use crate::store::{self, Store};
 use crate::ui::{Panadapter, Preset, Waterfall};
 use rune::Tx;
@@ -24,6 +25,12 @@ pub struct App {
     pub receiver: Receiver,
     pub view: View,
     pub paused: bool,
+
+    /// The watch's feed while sharing is on, or why it couldn't start.
+    pub feed: Option<Result<Feed, String>>,
+    pub port: u16,
+    /// The pairing code, made the first time sharing is turned on and kept from then on.
+    code: Option<u32>,
 
     pub panadapter: Panadapter,
     pub waterfall: Waterfall,
@@ -74,6 +81,9 @@ impl App {
             settings,
             view: View::ALL,
             paused: false,
+            feed: None,
+            port: feed::PORT,
+            code: None,
             panadapter: Panadapter::new(),
             waterfall: Waterfall::new(),
             figures: (-127.0, f64::MIN),
@@ -109,6 +119,10 @@ impl App {
     }
 
     pub fn advance(&mut self, time: f64) -> bool {
+        // Only the newest of what the watch asked for since the last frame.
+        if let Some(freq) = self.feed().and_then(|feed| feed.tunes.try_iter().last()) {
+            self.step(freq - self.receiver.tuned());
+        }
         // As many samples as a radio would have had ready since the last frame, but no more than it'd keep.
         let passed = (time - self.time.replace(time).unwrap_or(time)).clamp(0.0, 0.25);
         let count = if self.paused { 0 } else { (passed * SAMPLE_RATE) as usize };
@@ -118,6 +132,7 @@ impl App {
         let heard = count as f32 / SAMPLE_RATE as f32;
         self.panadapter.advance(&self.receiver, &self.settings, self.view, passed as f32, heard);
         self.save(false);
+        self.share();
 
         let stale = std::mem::take(&mut self.stale);
         if stale {
@@ -132,6 +147,17 @@ impl App {
             self.figures = (self.receiver.signal(), time);
         }
         true
+    }
+
+    fn feed(&self) -> Option<&Feed> {
+        self.feed.as_ref()?.as_ref().ok()
+    }
+
+    /// Hands the feed what there is to see now.
+    fn share(&self) {
+        if let Some(feed) = self.feed() {
+            feed.publish(&self.receiver, &self.settings);
+        }
     }
 
     pub fn tune(&mut self, freq: f64) {
@@ -188,6 +214,14 @@ impl App {
             self.receiver.clear_peaks();
         }
         self.stale = true;
+
+        if !self.settings.share {
+            self.feed = None;
+        } else if self.feed.is_none() {
+            let code = *self.code.get_or_insert_with(feed::new_code);
+            self.feed = Some(Feed::start(self.port, code).map_err(|problem| problem.to_string()));
+            self.share();
+        }
     }
 
     /// Keeps settings in `file` from now on, and takes up those that are there.
@@ -214,7 +248,8 @@ impl App {
     /// Everything that's kept, as text.
     fn state(&self) -> String {
         let View { low, span } = self.view;
-        format!("look 2\ntuned {}\nlow {low}\nspan {span}\n{}", self.receiver.tuned(), self.controls.save())
+        let code = self.code.map(|code| format!("code {code}\n")).unwrap_or_default();
+        format!("look 2\ntuned {}\nlow {low}\nspan {span}\n{code}{}", self.receiver.tuned(), self.controls.save())
     }
 
     /// Sets what `text` has. Names and values that mean nothing, as from another version, change nothing.
@@ -226,6 +261,7 @@ impl App {
                 "tuned" => self.tune(number),
                 "low" => low = number,
                 "span" => span = number,
+                "code" if (10_000_000.0..1e8).contains(&number) => self.code = Some(number as u32),
                 _ => {}
             }
         }
