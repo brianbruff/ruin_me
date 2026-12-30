@@ -1,0 +1,10 @@
+SDR Waterfall needs a Mac with Apple silicon (M1 or later) and macOS 11 or later.
+
+1. Drag SDR Waterfall into your Applications folder and open it.
+2. The first time, macOS says it can't check the app, because it isn't notarized by Apple. Click Done (not Move to
+   Trash).
+3. If you trust whoever sent you this, open System Settings > Privacy & Security, scroll down to the message about
+   SDR Waterfall and click Open Anyway. On macOS 14 and earlier, you can instead Control-click the app and choose
+   Open.
+
+You only do this once. The radio signals are simulated: no radio is needed.

@@ -1,0 +1,19 @@
+[package]
+name = "sdr-waterfall"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+ruin = { version = "0.220.1", features = ["window"] }
+rustfft = "6.4.1"
+
+# The FFT and the waterfall's pixels are too slow to draw live without optimization.
+[profile.dev]
+opt-level = 2
+
+# What macos/package.sh shares: smaller, but slower to build.
+[profile.dist]
+inherits = "release"
+strip = true
+lto = "thin"
+codegen-units = 1
