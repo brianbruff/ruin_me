@@ -1,6 +1,6 @@
 # SDR waterfall
 
-A sample software-defined radio display in Rust, drawn by [Ruin](https://github.com/Azazel-Labs/Ruin). It shows
+A sample software-defined radio display in Rust, drawn by [Rune](https://github.com/anomalyco/rune). It shows
 192 kHz of the 20 m amateur band as a live spectrum and waterfall. The signals (Morse, FT8, teletype, voice and an
 ionosonde's sweep) are made up, so it needs no radio; the FFT that shows them is real.
 
@@ -27,7 +27,7 @@ the bottom of Setup.
 
 ## How it's put together
 
-There are two crates. The engine turns IQ samples into decibels, and doesn't depend on Ruin or draw anything. The app
+There are two crates. The engine turns IQ samples into decibels, and doesn't depend on Rune or draw anything. The app
 calls it directly, in the same process: there's no server, socket or web page between them.
 
 ```text
@@ -42,25 +42,30 @@ engine/src/          sdr-engine: samples in, decibels out
 src/                 sdr-waterfall: the desktop app
   main.rs              opens the window
   app.rs               connects the radio, the engine, the components and the user
+  controls.rs          every setting: its name, range and default
   store.rs             the settings file
   ui/                  a component for each part of the window
 ```
 
-Each component in `src/ui` has its markup, style and code side by side. `meter.html`, `meter.css` and `meter.rs`, for
-example, are the `<sdr-meter>` in `page.html`. Colors and controls that they share are in `theme.css`.
+Each component in `src/ui` is a function that makes its part of the window from the app's state: `meter.rs` has the
+S-meter, for example. Buttons, sliders and pickers that they share are in `parts.rs`, and colors and lettering in
+`theme.rs`. The Setup panel is made from the table in `controls.rs`, so a new setting needs a line there and the code
+that uses it.
 
-**To hear a real radio**, give `Receiver::push` its samples in `App::frame`, in place of `Radio::read`'s, and set
+**To hear a real radio**, give `Receiver::push` its samples in `App::advance`, in place of `Radio::read`'s, and set
 `SAMPLE_RATE` and `CENTER` in `engine/src/lib.rs` to match it.
 
 ## Working on it
 
+Rune is pre-release, so `Cargo.toml` asks for one revision of it. The first build takes a few minutes.
+
 ```sh
 cargo test                                    # both crates
 cargo clippy --workspace --all-targets
-SNAPSHOT=some-folder cargo test snapshot -- --ignored   # draws the window to pictures
+cargo run -- --snap picture.png --scene setup --at 45   # draws the window to a picture, 45 s in
 ```
 
-The lettering is DIN, which Macs have. Elsewhere it falls back to Ruin's own font.
+The lettering is DIN, which Macs have. Elsewhere it falls back to Rune's own font.
 
 To make a Mac app to share, run `macos/package.sh`. It puts the app and a zip of it in `target/mac`. The app is for Apple
 silicon, and isn't notarized, so the zip has instructions for opening it the first time.

@@ -2,42 +2,37 @@
 
 use super::embers::Embers;
 use super::graph::Graph;
-use super::{Settings, fill, find, inside, labels, place, rect, show, write};
-use ruin::image::Image;
-use ruin::{Document, NodeId};
+use super::theme::{clear, din, rgb, rgba};
+use super::{scope, show};
+use crate::app::App;
+use crate::controls::Settings;
+use rune::{BlendMode, El, Image, ImageCache, Pixels, Waker, el, text};
 use sdr_engine::{Blobs, Detector, Receiver, View};
-use std::sync::Arc;
+use std::f64::consts::TAU;
 
-/// The graph's size, stretched to fit the page.
+/// The graph's size, stretched to fit the window.
 const SIZE: (usize, usize) = (1400, 340);
+/// The most levels to label.
+const LABELS: usize = 12;
+/// The picture's width for its height.
+const SHAPE: f32 = 2.079;
 
 pub struct Panadapter {
-    pub node: NodeId,
-    marker: NodeId,
-    filter: NodeId,
-    levels: Vec<NodeId>,
-    noise: NodeId,
-    noise_text: NodeId,
-    labels: Vec<NodeId>,
+    /// The picture, once it's decoded.
+    summit: Option<Image>,
+    graph: Pixels,
     pub blobs: Blobs,
     embers: Embers,
 }
 
 impl Panadapter {
-    pub fn find(doc: &mut Document) -> Result<Panadapter, String> {
-        let summit = Image::decode(include_bytes!("summit.jpg")).map_err(|e| e.to_string())?;
-        doc.set_image("app://summit", Arc::new(summit));
-        Ok(Panadapter {
-            node: find(doc, "panadapter")?,
-            marker: find(doc, "marker")?,
-            filter: find(doc, "passband")?,
-            levels: labels(doc, "levels", "db", 12)?,
-            noise: find(doc, "noise")?,
-            noise_text: find(doc, "noise-text")?,
-            labels: labels(doc, "blobs-shown", "blob", 20)?,
-            blobs: Blobs::default(),
-            embers: Embers::new(),
-        })
+    pub fn new() -> Panadapter {
+        Panadapter { summit: None, graph: Pixels::new(), blobs: Blobs::default(), embers: Embers::new() }
+    }
+
+    /// Decodes the picture on another thread, which calls `waker` when it's done.
+    pub fn load(&mut self, waker: Waker) {
+        self.summit = Some(ImageCache::new(waker).load(&include_bytes!("summit.jpg")[..]));
     }
 
     /// Lets `passed` seconds go by, of which the radio was heard for `heard`.
@@ -63,20 +58,19 @@ impl Panadapter {
         self.blobs.push(&columns, freq, heard, settings.blobs);
     }
 
-    /// Draws what changes from frame to frame. `ticks` are the frequencies that have a line.
-    pub fn draw(&self, doc: &mut Document, receiver: &Receiver, settings: &Settings, view: View, ticks: &[f64]) {
+    /// Draws the graph and the embers behind it, for a panadapter that's this large.
+    pub fn paint(&self, receiver: &Receiver, settings: &Settings, view: View, [width, height]: [f32; 2]) {
         if receiver.line().is_empty() {
             return;
         }
-        let levels = settings.levels(receiver.noise());
-        let noise = receiver.noise().filter(|_| settings.show_noise);
         let peaks = settings.show_peaks.then(|| columns(receiver.peaks(), view, settings.pan_detector));
+        let upright = || scope::ticks(view, width).into_iter().map(|freq| view.x(freq)).collect();
         let mut picture = Graph {
             line: &columns(receiver.line(), view, settings.pan_detector),
             peaks: peaks.as_deref(),
-            noise,
-            levels,
-            grid: settings.show_grid.then(|| (settings.grid_step, ticks.iter().map(|&f| view.x(f)).collect())),
+            noise: receiver.noise().filter(|_| settings.show_noise),
+            levels: settings.levels(receiver.noise()),
+            grid: settings.show_grid.then(|| (settings.grid_step, upright())),
             palette: &settings.palette,
             fill: settings.fill,
             gradient: settings.gradient,
@@ -84,48 +78,80 @@ impl Panadapter {
             thickness: settings.thickness,
         }
         .draw(SIZE.1);
-        let shown = rect(doc, self.node);
-        self.embers.draw(&mut picture, SIZE.0, (shown.w / SIZE.0 as f32, shown.h.max(1.0) / SIZE.1 as f32));
-        show(doc, "app://graph", SIZE, picture);
-
-        // How far down a level is, from 0 to 1.
-        let down = |db: f32| f64::from(1.0 - levels.level(db));
-        // Every other line's level, or fewer, where there are more than there are labels.
-        let every = levels.steps(settings.grid_step).count().div_ceil(self.levels.len()).max(1);
-        let steps = levels.steps(settings.grid_step).step_by(every).filter(|_| settings.show_grid);
-        fill(doc, &self.levels, steps, |doc, label, db| {
-            write(doc, label, &format!("{db:.0}"));
-            place(doc, label, &[("top", down(db))]);
-        });
-        fill(doc, &[self.noise], noise, |doc, node, db| {
-            write(doc, self.noise_text, &format!("Noise {db:.0} dBm"));
-            place(doc, node, &[("top", down(db))]);
-        });
-        let blobs = self.blobs.0.iter().filter(|b| (0.0..=1.0).contains(&view.x(b.freq)));
-        fill(doc, &self.labels, blobs, |doc, label, blob| {
-            write(doc, label, &format!("{:.0}", blob.db));
-            place(doc, label, &[("left", view.x(blob.freq)), ("top", down(blob.db))]);
-        });
+        self.embers.draw(&mut picture, SIZE.0, (width / SIZE.0 as f32, height.max(1.0) / SIZE.1 as f32));
+        show(&self.graph, SIZE, picture);
     }
+}
 
-    /// Moves the tuned line and the filter.
-    pub fn mark(&self, doc: &mut Document, receiver: &Receiver, view: View) {
-        mark(doc, receiver, view, self.marker, self.filter);
-    }
+pub fn view(app: &App, height: f32, still: bool) -> El {
+    let (settings, receiver) = (&app.settings, &app.receiver);
+    let levels = settings.levels(receiver.noise());
+    let down = |db: f32| (1.0 - levels.level(db)) * height;
+    let quiet = |words: String| text(words).font(din(12.0)).color(rgba(0xff_f0d6, 0.62)).nowrap().inert();
 
-    /// The level at a place on the page, if it's in the panadapter.
-    pub fn reading(
-        &self,
-        doc: &Document,
-        receiver: &Receiver,
-        settings: &Settings,
-        (x, y): (f32, f32),
-    ) -> Option<String> {
-        let shown = rect(doc, self.node);
-        let levels = settings.levels(receiver.noise());
-        let db = levels.ceiling - (y - shown.y) / shown.h * (levels.ceiling - levels.floor);
-        inside(shown, x, y).then(|| format!("{db:.0} dBm"))
+    let mut panadapter = el()
+        .key("panadapter")
+        .w_full()
+        .h(height)
+        .clip_soft(0.0)
+        .fill(rgb(0x14_0a05))
+        .inert()
+        .child(scene(app, height, still))
+        .children(scope::marks(app, true, false))
+        .child(el().key("graph").pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).pixels(&app.panadapter.graph));
+    if settings.show_grid {
+        // Every line's level, or fewer, where there are more than there's room for.
+        let every = levels.steps(settings.grid_step).count().div_ceil(LABELS).max(1);
+        let label = |db: f32| quiet(format!("{db:.0}")).key(format!("db{db:.0}")).absolute(14.0, down(db) - 8.0);
+        panadapter = panadapter.children(levels.steps(settings.grid_step).step_by(every).map(label));
     }
+    if let Some(noise) = receiver.noise().filter(|_| settings.show_noise) {
+        let label = quiet(format!("Noise {noise:.0} dBm")).key("noise");
+        panadapter = panadapter.child(label.pin(None, Some(down(noise) + 4.0), Some(14.0), None));
+    }
+    panadapter = panadapter.children(scope::marks(app, false, true));
+    for (i, blob) in app.panadapter.blobs.0.iter().enumerate() {
+        let across = app.view.x(blob.freq);
+        if (0.0..=1.0).contains(&across) {
+            let (x, y) = (across as f32 * app.scope[0], down(blob.db));
+            let label = text(format!("{:.0}", blob.db)).key(format!("blob-{i}")).font(din(13.0)).color(rgb(0xff_f6e2));
+            let label = label.text_shadow(0.0, 1.0, 3.0, rgba(0x14_0a04, 0.9));
+            let dot = el().key(format!("dot-{i}")).size(4.0, 4.0).radius(2.0).fill(rgb(0xff_f6e2)).inert();
+            panadapter = panadapter.child(scope::centered(label, x).mt(y - 23.0)).child(dot.absolute(x - 2.0, y - 2.0));
+        }
+    }
+    panadapter
+}
+
+/// The picture covers the panadapter, whatever its shape, with the figure always in it. Its sun glows and fades, and
+/// it's dimmed so that the trace stands out from it.
+fn scene(app: &App, height: f32, still: bool) -> El {
+    let width = app.scope[0].max(height * SHAPE);
+    let tall = width / SHAPE;
+    let light = if still { 0.5 } else { 0.5 - 0.5 * (app.time.unwrap_or(0.0) * TAU / 7.0).cos() } as f32;
+    let glow = [
+        (0.0, rgba(0xff_e296, 0.95)),
+        (0.23, rgba(0xff_a032, 0.5)),
+        (0.59, rgba(0xff_7814, 0.18)),
+        (0.96, clear(0xff_7814)),
+    ];
+    let sun = el()
+        .key("sun")
+        .absolute(width * 0.694, tall * 0.066)
+        .size(width * 0.34, width * 0.34)
+        .radial_gradient([0.5, 0.5], width * 0.17, glow)
+        .blend_mode(BlendMode::Screen)
+        .opacity(0.35 + 0.6 * light)
+        .scale(0.9 + 0.25 * light);
+    let dim = el()
+        .key("dim")
+        .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+        .gradient(rgba(0x12_0802, 0.22), rgba(0x12_0802, 0.40));
+    let mut scene = el().key("scene").absolute(app.scope[0] - width, (height - tall) * 0.24).size(width, tall);
+    if let Some(summit) = &app.panadapter.summit {
+        scene = scene.pixels(summit.pixels());
+    }
+    scene.child(sun).child(dim)
 }
 
 /// The part of `row` in view, as wide as the graph.
@@ -133,11 +159,4 @@ fn columns(row: &[f32], view: View, detector: Detector) -> Vec<f32> {
     let mut columns = vec![0.0; SIZE.0];
     view.columns(row, detector, &mut columns);
     columns
-}
-
-/// Puts `marker` where the receiver's tuned, and `filter` over what it lets through.
-pub fn mark(doc: &mut Document, receiver: &Receiver, view: View, marker: NodeId, filter: NodeId) {
-    let (low, high) = receiver.passband();
-    place(doc, marker, &[("left", view.x(receiver.tuned()))]);
-    place(doc, filter, &[("left", view.x(low)), ("width", (high - low) / view.span)]);
 }

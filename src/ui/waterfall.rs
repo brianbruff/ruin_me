@@ -1,30 +1,29 @@
 //! The waterfall: a row for each spectrum, newest at the top.
 
 use super::color::{Levels, Palette};
-use super::panadapter::mark;
-use super::{Settings, find, inside, rect, show};
-use ruin::{Document, NodeId};
+use super::{scope, show};
+use crate::app::App;
+use crate::controls::Settings;
+use rune::{El, Pixels, el};
 use sdr_engine::{Detector, HISTORY, Receiver, View};
 
-/// The picture's size, stretched to fit the page: a pixel tall for each row.
+/// The picture's size, stretched to fit the window: a pixel tall for each row.
 const SIZE: (usize, usize) = (1200, HISTORY);
 
-pub struct Waterfall {
-    pub node: NodeId,
-    marker: NodeId,
-    filter: NodeId,
-}
+pub struct Waterfall(Pixels);
 
 impl Waterfall {
-    pub fn find(doc: &Document) -> Result<Waterfall, String> {
-        Ok(Waterfall {
-            node: find(doc, "fall")?,
-            marker: find(doc, "fall-marker")?,
-            filter: find(doc, "fall-passband")?,
-        })
+    pub fn new() -> Waterfall {
+        Waterfall(Pixels::new())
     }
 
-    pub fn draw(&self, doc: &mut Document, receiver: &Receiver, settings: &Settings, view: View) {
+    pub fn paint(&self, receiver: &Receiver, settings: &Settings, view: View) {
+        let (size, picture) = self.draw(receiver, settings, view);
+        show(&self.0, size, picture);
+    }
+
+    /// The picture and its size.
+    pub fn draw(&self, receiver: &Receiver, settings: &Settings, view: View) -> ((usize, usize), Vec<u8>) {
         let grid = settings.levels(receiver.noise());
         let rows = receiver.rows().iter().map(|row| {
             let levels = if settings.fall_as_grid {
@@ -36,18 +35,21 @@ impl Waterfall {
             };
             (&row.db[..], levels)
         });
-        show(doc, "app://waterfall", SIZE, paint(rows, view, settings.fall_detector, &settings.palette, SIZE));
-        doc.set_class(self.marker, "off", !settings.marker_on_fall);
-        doc.set_class(self.filter, "off", !settings.filter_on_fall);
-        mark(doc, receiver, view, self.marker, self.filter);
+        (SIZE, paint(rows, view, settings.fall_detector, &settings.palette, SIZE))
     }
+}
 
-    /// How long ago a place on the page was heard, if it's in the waterfall.
-    pub fn reading(&self, doc: &Document, settings: &Settings, (x, y): (f32, f32)) -> Option<String> {
-        let shown = rect(doc, self.node);
-        let rows = (y - shown.y) / shown.h * SIZE.1 as f32;
-        inside(shown, x, y).then(|| format!("{:.0} s ago", rows * settings.receiver.period))
-    }
+pub fn view(app: &App, height: f32) -> El {
+    el().key("fall").w_full().h(height).clip_soft(0.0).pixels(&app.waterfall.0).inert().children(scope::marks(
+        app,
+        app.settings.filter_on_fall,
+        app.settings.marker_on_fall,
+    ))
+}
+
+/// How many seconds ago what's `part` of the way down was heard.
+pub fn age(settings: &Settings, part: f32) -> f32 {
+    part * SIZE.1 as f32 * settings.receiver.period
 }
 
 /// The waterfall, newest row at the top: RGBA, a pixel tall for each row, which has the levels it's shown between.

@@ -1,9 +1,0 @@
-#meter-well {
-  width: 206px; height: 116px; padding: 4px; border-radius: 10px; flex-shrink: 0; background: var(--seam);
-  box-shadow: 0 1px 0 rgba(255, 255, 255, 0.16), 0 0 26px rgba(255, 196, 110, 0.13);
-}
-#meter { display: block; width: 206px; height: 116px }
-.rule { fill: none; stroke: #2b2228; stroke-width: 1.3 }
-.mark { fill: #2b2228; font-family: "DIN Alternate", sans-serif; font-size: 12px }
-path.over { stroke: #b3302c; stroke-width: 1.8 }
-text.over { fill: #b3302c }

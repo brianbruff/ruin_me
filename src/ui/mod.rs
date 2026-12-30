@@ -1,5 +1,4 @@
-//! The window's components. Each has its markup, its style and the code that fills it in, side by side: `meter.html`,
-//! `meter.css` and `meter.rs` are the `<sdr-meter>` in `page.html`.
+//! The window's components: a file for each, with a function that makes it from what the app's state is.
 
 mod bench;
 mod carbon;
@@ -9,139 +8,73 @@ mod embers;
 mod graph;
 mod meter;
 mod panadapter;
+mod parts;
 mod scope;
 mod setup;
+mod theme;
 mod waterfall;
 
-pub use bench::Bench;
-pub use dial::Dial;
-pub use meter::Meter;
+pub use bench::{PRESETS, Preset};
+pub use color::{Levels, Palette};
 pub use panadapter::Panadapter;
-pub use scope::Scope;
-pub use setup::{Settings, Setup, controls};
 pub use waterfall::Waterfall;
 
-use ruin::document::ElementDef;
-use ruin::image::Image;
-use ruin::{Document, NodeId, Rect};
-use std::sync::Arc;
+use crate::app::App;
+use rune::{Cx, El, Pixels, col, el, row};
+use theme::{SEAM, clear, rgb, rgba};
 
-macro_rules! component {
-    ($name:literal) => {
-        (concat!("sdr-", $name), include_str!(concat!($name, ".html")), include_str!(concat!($name, ".css")))
-    };
-}
-
-/// Each component's element, markup and style.
-const COMPONENTS: [(&str, &str, &str); 7] = [
-    component!("scope"),
-    component!("panadapter"),
-    component!("waterfall"),
-    component!("meter"),
-    component!("dial"),
-    component!("bench"),
-    component!("setup"),
-];
-
-const SHELL: &str = r#"<!doctype html><html lang="en"><title>SDR waterfall</title><body id="body"></body></html>"#;
-
-/// Everything in the window.
-pub struct Ui {
-    pub scope: Scope,
-    pub panadapter: Panadapter,
-    pub waterfall: Waterfall,
-    pub meter: Meter,
-    pub dial: Dial,
-    pub bench: Bench,
-    pub setup: Setup,
-}
-
-impl Ui {
-    /// The window's page, and its components, or what's wrong with them.
-    pub fn new() -> Result<(Document, Ui), String> {
-        let mut doc = Document::from_html("page", SHELL);
-        doc.set_stylesheet("theme.css", include_str!("theme.css"));
-        for (name, html, css) in COMPONENTS {
-            // Not `ElementDef::css`, which the theme's rules would win over.
-            doc.set_stylesheet(name, css);
-            doc.define_element(name, ElementDef::new().template(html)).map_err(|e| e.to_string())?;
-        }
-        // Now that they're defined: Ruin 0.220.1 doesn't show the images of components that were in the page before.
-        let body = find(&doc, "body")?;
-        doc.insert_html(body, None, include_str!("page.html")).map_err(|e| e.to_string())?;
-        show(&mut doc, "app://carbon", (carbon::TILE, carbon::TILE), carbon::tile());
-        let ui = Ui {
-            scope: Scope::find(&mut doc)?,
-            panadapter: Panadapter::find(&mut doc)?,
-            waterfall: Waterfall::find(&doc)?,
-            meter: Meter::find(&doc)?,
-            dial: Dial::find(&doc)?,
-            bench: Bench::find(&doc)?,
-            setup: Setup::find(&doc)?,
-        };
-        Ok((doc, ui))
+/// The window.
+pub fn view(app: &App, cx: &mut Cx<App>) -> El {
+    let mut main = row().w_full().grow(1.0).min_h(0.0).child(scope::view(app, cx.is_reduced_motion()));
+    if app.setup_open {
+        main = main.child(setup::view(app));
     }
-}
-
-fn find(doc: &Document, id: &str) -> Result<NodeId, String> {
-    doc.element_by_id(id).ok_or_else(|| format!("the page has no #{id}"))
-}
-
-/// Adds `count` labels to the element `parent`, for the app to show and place as it needs them.
-fn labels(doc: &mut Document, parent: &str, class: &str, count: usize) -> Result<Vec<NodeId>, String> {
-    let parent = find(doc, parent)?;
-    let mut label = || {
-        let label = doc.create_element(parent, None, "div", &[("class", &format!("{class} off"))])?;
-        doc.create_text(label, None, "0")?;
-        Ok(label)
-    };
-    (0..count).map(|_| label()).collect::<Result<_, ruin::document::EditError>>().map_err(|e| e.to_string())
-}
-
-/// Shows each of `labels` that `items` has something for, as `draw` does, and hides the rest.
-fn fill<T>(
-    doc: &mut Document,
-    labels: &[NodeId],
-    items: impl IntoIterator<Item = T>,
-    draw: impl Fn(&mut Document, NodeId, T),
-) {
-    let mut items = items.into_iter();
-    for &label in labels {
-        let item = items.next();
-        doc.set_class(label, "off", item.is_none());
-        if let Some(item) = item {
-            draw(doc, label, item);
-        }
+    let mut window = col().w_full().h_full().fill(rgb(SEAM)).child(main).child(faceplate(app));
+    if let Some(id) = app.picking {
+        window = window.child(parts::options(app, id));
     }
+    window
 }
 
-/// Replaces the text of `node`, which has to have some in the page: `Document::set_text` adds none to an empty element.
-fn write(doc: &mut Document, node: NodeId, text: &str) {
-    debug_assert!(doc.tree().children(node).next().is_some(), "an element with no text to replace");
-    doc.set_text(node, text);
+/// Carbon fiber under lacquer: a sheen across it, and light falling off toward the bottom.
+fn faceplate(app: &App) -> El {
+    let sheen = [
+        (0.0, clear(0xff_ffff)),
+        (0.18, clear(0xff_ffff)),
+        (0.34, rgba(0xff_f6e8, 0.10)),
+        (0.46, rgba(0xff_ffff, 0.02)),
+        (0.70, clear(0xff_ffff)),
+        (0.88, rgba(0xff_f6e8, 0.06)),
+        (1.0, clear(0xff_ffff)),
+    ];
+    let layer = || el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).inert().a11y_hidden();
+    row()
+        .key("faceplate")
+        .w_full()
+        .flex_wrap()
+        .items_center()
+        .gaps(14.0, 30.0)
+        .px(22.0)
+        .pt(16.0)
+        .pb(18.0)
+        .shadow(-3.0, 10.0, rgba(0x00_0000, 0.6))
+        .child(layer().key("weave").pixels_tile(&carbon::pixels(), [16.0, 16.0]))
+        .child(layer().key("falloff").gradient(clear(0x00_0000), rgba(0x00_0000, 0.42)))
+        .child(layer().key("sheen").linear_gradient(104_f32.to_radians(), sheen))
+        .child(layer().key("edge").border_sides([1.0, 0.0, 0.0, 0.0], rgba(0xff_ffff, 0.22)))
+        .child(meter::view(app))
+        .child(dial::view(app))
+        .child(bench::view(app))
 }
 
-/// Sets properties of `node`'s place, each as a part of the box it's in.
-fn place(doc: &mut Document, node: NodeId, parts: &[(&str, f64)]) {
-    let style: String = parts.iter().map(|(name, part)| format!("{name}: {:.3}%;", part * 100.0)).collect();
-    doc.set_attr(node, "style", Some(&style));
+/// How large the panadapter is.
+pub fn panadapter_size(app: &App) -> [f32; 2] {
+    [app.scope[0], scope::heights(app).0]
 }
 
-/// Shows `pixels`, RGBA, wherever the page has the image `src`.
-fn show(doc: &mut Document, src: &str, (width, height): (usize, usize), pixels: Vec<u8>) {
-    let image = Image::from_rgba8(width as u32, height as u32, pixels).expect("4 bytes for each pixel");
-    doc.set_image(src, Arc::new(image));
-}
-
-/// Where `node` is in the window. It's never narrower than a pixel, so that widths can be divided by.
-fn rect(doc: &Document, node: NodeId) -> Rect {
-    let mut rect = doc.element_rect(node).unwrap_or_default();
-    rect.w = rect.w.max(1.0);
-    rect
-}
-
-fn inside(rect: Rect, x: f32, y: f32) -> bool {
-    (rect.x..rect.x + rect.w).contains(&x) && (rect.y..rect.y + rect.h).contains(&y)
+/// Shows `rgba` in `pixels` from the next frame on.
+fn show(pixels: &Pixels, (width, height): (usize, usize), rgba: Vec<u8>) {
+    pixels.set(width as u32, height as u32, rgba);
 }
 
 /// `14074000.0` as `14.074.000`, as radios show it.

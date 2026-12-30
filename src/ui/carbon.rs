@@ -1,12 +1,21 @@
 //! The faceplate's carbon fiber: a 2/2 twill, where each tow goes over two and under two, a step along from the last.
 
+use rune::Pixels;
+use std::cell::OnceCell;
+
 /// A tile's pixels across and down.
-pub const TILE: usize = 48;
+const TILE: usize = 48;
 /// Tows to a tile, each way.
 const TOWS: usize = 4;
 
+/// The tile, drawn the first time it's asked for.
+pub fn pixels() -> Pixels {
+    thread_local!(static PIXELS: OnceCell<Pixels> = const { OnceCell::new() });
+    PIXELS.with(|pixels| pixels.get_or_init(|| Pixels::from_rgba(TILE as u32, TILE as u32, tile())).clone())
+}
+
 /// Draws a tile that repeats without a seam: RGBA.
-pub fn tile() -> Vec<u8> {
+fn tile() -> Vec<u8> {
     let tow = TILE / TOWS;
     (0..TILE * TILE)
         .flat_map(|i| {

@@ -1,45 +1,100 @@
-//! The S-meter: a needle, and the level in figures beside the frequency.
+//! The S-meter: a lit dial with a needle.
 
-use super::{find, write};
-use ruin::{Document, NodeId};
+use super::theme::{SEAM, din, rgb, rgba};
+use crate::app::App;
+use rune::{Align, Color, El, LineCap, Path, Shadow, Shape, el, text};
 
-/// Seconds from one figure to the next: any more often and they can't be read.
-const EVERY: f64 = 0.25;
+const SIZE: [f32; 2] = [206.0, 116.0];
+/// What the needle turns about, under the face, and how far from it the scale is.
+const PIVOT: [f32; 2] = [103.0, 151.6];
+const RADIUS: f32 = 110.4;
 
-pub struct Meter {
-    needle: NodeId,
-    figures: NodeId,
-    /// When the figures were last written.
-    written: f64,
+/// The scale's marks: a level, and what it's called.
+const MARKS: [(f32, &str); 16] = [
+    (-127.0, ""),
+    (-121.0, "1"),
+    (-115.0, ""),
+    (-109.0, "3"),
+    (-103.0, ""),
+    (-97.0, "5"),
+    (-91.0, ""),
+    (-85.0, "7"),
+    (-79.0, ""),
+    (-73.0, "9"),
+    (-63.0, ""),
+    (-53.0, "+20"),
+    (-43.0, ""),
+    (-33.0, "+40"),
+    (-23.0, ""),
+    (-13.0, "+60"),
+];
+
+/// The scale's black up to S9, and red over it.
+fn ink(dbm: f32) -> Color {
+    rgb(if dbm <= -73.0 { 0x2b_2228 } else { 0xb3_302c })
 }
 
-impl Meter {
-    pub fn find(doc: &Document) -> Result<Meter, String> {
-        Ok(Meter { needle: find(doc, "needle")?, figures: find(doc, "signal")?, written: f64::MIN })
-    }
-
-    pub fn draw(&mut self, doc: &mut Document, dbm: f32, time: f64) {
-        // Around the pivot that the page's needle is drawn from.
-        doc.set_attr(self.needle, "transform", Some(&format!("rotate({:.1} 110 162)", angle(dbm))));
-        if time >= self.written + EVERY {
-            self.written = time;
-            write(doc, self.figures, &format!("{}\n{dbm:.0} dBm", s_units(dbm)));
-        }
-    }
+/// The place `radius` from the pivot that the needle points at for a level.
+fn at(dbm: f32, radius: f32) -> [f32; 2] {
+    let (sin, cos) = angle(dbm).to_radians().sin_cos();
+    [PIVOT[0] + radius * sin, PIVOT[1] - radius * cos]
 }
 
-/// A level as an S-meter shows it on HF: S9 is -73 dBm, and each S-unit 6 dB.
-fn s_units(dbm: f32) -> String {
-    let over = dbm + 73.0;
-    if over >= 5.0 {
-        format!("S9+{:.0}", (over / 10.0).round().max(1.0) * 10.0)
-    } else {
-        format!("S{:.0}", (9.0 + over / 6.0).round().clamp(0.0, 9.0))
-    }
+pub fn view(app: &App) -> El {
+    let layer = || el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0));
+    let needle = Shape::new().stroke(vec![PIVOT, [PIVOT[0], 35.6]], 1.5, rgb(0x23_1a1c));
+    let hub = Path::from_svg("M75 116A30 22.5 0 0 1 131 116Z");
+    let lamp = [(0.0, rgb(0xff_f6da)), (0.55, rgb(0xf6_dfa9)), (1.0, rgb(0xdc_b273))];
+    let face = el()
+        .size(SIZE[0], SIZE[1])
+        .clip_rounded(7.0)
+        .radius(7.0)
+        .radial_gradient([0.5, 0.08], [SIZE[0] * 0.95, SIZE[1] * 0.95], lamp)
+        .shape(scale())
+        .children(MARKS.iter().filter(|mark| !mark.1.is_empty()).map(|&(dbm, name)| {
+            let [x, y] = at(dbm, RADIUS + 18.0);
+            label(name, ink(dbm)).w(36.0).align(Align::Center).absolute(x - 18.0, y - 7.0)
+        }))
+        .child(label("S", ink(-73.0)).absolute(15.0, 94.0))
+        .child(label("dB", ink(0.0)).pin(None, Some(94.0), Some(15.0), None))
+        .child(
+            layer()
+                .key("needle")
+                .shape(needle)
+                .origin(PIVOT[0] / SIZE[0], PIVOT[1] / SIZE[1])
+                .rotate(angle(app.receiver.signal()).to_radians()),
+        )
+        .child(layer().key("hub").shape(Shape::new().fill_path(&hub, rgb(0x23_1f2b))));
+    let light = |y, blur, color| Shadow { x: 0.0, y, blur, spread: 0.0, color, inset: false };
+    el().key("meter")
+        .role("img")
+        .label("S-meter")
+        .padding(4.0)
+        .radius(10.0)
+        .fill(rgb(SEAM))
+        .box_shadow(light(1.0, 0.0, rgba(0xff_ffff, 0.16)))
+        .box_shadow(light(0.0, 26.0, rgba(0xff_c46e, 0.13)))
+        .child(face)
+}
+
+fn label(words: &str, color: Color) -> El {
+    text(words).font(din(11.5)).color(color)
+}
+
+/// The arcs and their marks.
+fn scale() -> Shape {
+    let arc =
+        |from: f32, to: f32| (0..=24).map(|i| at(from + (to - from) * i as f32 / 24.0, RADIUS)).collect::<Vec<_>>();
+    let arcs = Shape::new().stroke(arc(-127.0, -73.0), 1.2, ink(-73.0)).stroke(arc(-73.0, -13.0), 1.7, ink(0.0));
+    MARKS.iter().fold(arcs, |scale, &(dbm, name)| {
+        let long = if name.is_empty() { 4.7 } else { 8.4 };
+        let width = if dbm <= -73.0 { 1.2 } else { 1.7 };
+        scale.line(at(dbm, RADIUS), at(dbm, RADIUS + long), width, LineCap::Butt, ink(dbm))
+    })
 }
 
 /// How far the S-meter's needle turns for a level, in degrees from upright. Its scale has S0 to S9 on a little more
-/// than half, and the 60 dB over S9 on the rest, as in the page.
+/// than half, and the 60 dB over S9 on the rest.
 fn angle(dbm: f32) -> f32 {
     let over = dbm + 73.0;
     let part = if over <= 0.0 { 0.56 * (1.0 + over / 54.0) } else { 0.56 + 0.44 * over / 60.0 };
@@ -50,12 +105,6 @@ fn angle(dbm: f32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn s_units_are_the_usual_ones() {
-        let shown = [-127.0, -121.0, -79.0, -73.0, -63.0, -53.0].map(s_units);
-        assert_eq!(shown, ["S0", "S1", "S8", "S9", "S9+10", "S9+20"]);
-    }
 
     #[test]
     fn the_needle_points_at_its_scale() {

@@ -1,43 +1,29 @@
-//! A software-defined radio's waterfall, drawn by Ruin: the 20 m amateur band, made up, through a real FFT, with
+//! A software-defined radio's waterfall, drawn by Rune: the 20 m amateur band, made up, through a real FFT, with
 //! the display options of OpenHPSDR Thetis.
 
 mod app;
+mod controls;
 mod store;
 mod ui;
 
-use ruin::window::{AppInput, FrameFn, Options, run_app};
+use app::App;
+use rune::{AppSpec, CloseResponse};
 
-fn main() -> Result<(), String> {
-    let (mut doc, mut app) = app::App::new()?;
-    for problem in doc.diagnostics() {
-        eprintln!("{}: {}", problem.code, problem.message);
-    }
-    if let Some(file) = store::path() {
-        app.keep_in(&mut doc, file);
-    }
-    let options = Options {
-        size: (1280.0, 820.0),
+fn main() {
+    let spec = AppSpec {
         min_size: Some((820.0, 600.0)),
-        system_fonts: true,
-        // The close button asks the app, which saves and then closes. Otherwise the window goes without another frame.
-        confirm_close: true,
-        // Ruin 0.220.1 can hang as it closes on a Mac with threads of its own: the window's thread waits for the one
-        // that draws, which waits for the window's.
-        threads: false,
-        ..Options::default()
+        setup: Some(|app: &mut App, waker| app.panadapter.load(waker)),
+        poll: Some(App::poll),
+        scenes: app::SCENES,
+        ..AppSpec::new("SDR waterfall", (1280.0, 820.0), App::open, ui::view)
     };
-    run_app(
-        "SDR waterfall",
-        doc,
-        options,
-        Box::new(|_, _| -> FrameFn {
-            Box::new(move |doc, frame| {
-                app.frame(doc, frame.time());
-                if frame.input().contains(&AppInput::CloseRequested) {
-                    app.save(doc, true);
-                    frame.close();
-                }
-            })
-        }),
-    )
+    rune::App::new(spec)
+        .ambient_fps(60.0)
+        .standard_menus()
+        .on_close_request(|app, _| {
+            app.save(true);
+            CloseResponse::Close
+        })
+        .on_quit(|app, _| app.save(true))
+        .run();
 }
