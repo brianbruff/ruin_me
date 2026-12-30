@@ -48,6 +48,15 @@ You need Xcode with the watchOS platform. In `watch/`, copy `Local.example.xccon
 ignores, and put your team ID and a bundle ID of your own in it. Then open `SDRWatch.xcodeproj`, choose your watch (or
 a watch simulator, which needs no team) and run.
 
+The first time, the watch has to be paired with Xcode, which has to be started from Xcode's side:
+
+1. Connect the iPhone to the Mac, trust it, and turn on Developer Mode in its Settings, under Privacy & Security.
+2. In Xcode, choose Open Developer Tool > Device Hub, then **+** > Pair Nearby Device, and leave that window open. The
+   watch only shows Developer Mode while a Mac is offering to pair.
+3. On the watch, turn on Developer Mode in Settings, under Privacy & Security. It restarts.
+4. Go back there on the watch, choose the Mac, and type the code that the Mac shows. If the Mac isn't listed, turn the
+   iPhone off for a minute, so that the watch joins the Wi-Fi itself.
+
 With a free Apple Account (a Personal Team), the app stops opening after **7 days** and has to be installed again from
 Xcode.
 
